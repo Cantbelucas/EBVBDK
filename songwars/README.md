@@ -13,6 +13,11 @@ Der er to tilstande:
   en andens sang. Til sidst afspilles de hele sange (del 1 og del 2 i træk).
   Alene laver man selv begge dele.
 
+Og **Type beats**: under hver genre en række type beats fra YouTube som
+inspiration, i YouTubes egen afspiller, med kanalnavnet som link til
+produceren. Kun links og indlejring, aldrig download af lyd. De hentes én
+gang i døgnet med `python app.py fetch-yt` (YouTube Data API v3).
+
 Og så er der **Dagens udfordring**: samme beat og emne for alle, fra midnat
 til midnat (dansk tid). Ét nummer pr. konto pr. dag. Man kan høre de andres
 og give flammer, når man selv har afleveret, eller når dagen er slut.
@@ -28,6 +33,7 @@ admin sætter en ny med `python app.py adgangskode <brugernavn>`.
 app.py                      Flask-appen: sikkerhed, oprydning og spillernes ruter
 accounts.py                 konti: opret, log ind/ud, adgangskode, profil, slet (blueprint "konto")
 daily.py                    Dagens udfordring (blueprint "dagens")
+ytbeats.py                  type beats fra YouTube: søgning, /type-beats (blueprint "typebeats")
 core.py                     konfiguration og fælles småting (ur, tekst, fejlsvar, upload)
 database.py                 skema, migrering, forbindelse, rate limiting
 game.py                     spillets regler: faser, hjulet, hold, point, stillingen, /state
@@ -43,6 +49,7 @@ templates/
   _mode.html                valget mellem War og Byt
   account.html              kontoen
   daily.html                Dagens udfordring
+  typebeats.html            type beats fra YouTube, pr. genre
   wars.html                 tidligere wars
   lobby.html                alle faser som skeletter - lobby.js viser den der er nu (også storskærmen)
   admin.html, admin_login.html
@@ -231,11 +238,40 @@ Alt kommer fra miljøet (`.env`). Ingen hemmeligheder i koden.
 | `SONGWARS_EXTRA_SECONDS` | `120` | Ekstra tid til at aflevere, når tiden er gået. `0` slår den fra. |
 | `SONGWARS_GRACE_SECONDS` | `10` | Se ovenfor. |
 | `SONGWARS_VOTE_AFTER_SECONDS` | `120` | Tid til de sidste flammer, efter det sidste nummer er spillet. |
+| `YOUTUBE_API_KEY` | — | Valgfri. Nøgle til YouTube Data API v3, til type beats. Uden den er `/type-beats` bare tom. |
 
 Mangler en af de to påkrævede, eller er de for korte, nægter appen at
 starte og siger hvorfor.
 
-## Beats fra YouTube
+## Type beats fra YouTube
+
+`/type-beats` viser under hver genre de nyeste type beats fra YouTube, i
+YouTubes egen afspiller fra `youtube-nocookie.com`. Titel og kanalnavn står
+under, og kanalnavnet linker til kanalen, så produceren får æren. Der
+hentes **aldrig lyd**: kun video-id, titel og kanal (tabellen `yt_beats`).
+
+```bash
+docker compose exec -T songwars python app.py fetch-yt
+```
+
+For hver genre søger den YouTube Data API v3 (`search.list`) efter
+`"<genre> type beat"`: kun videoer der må indlejres, mest relevante først,
+fra det seneste år, 10 pr. genre. Videoer den har set før, springes over.
+
+- **Kvoten:** hver søgning koster 100 af de 10.000 enheder, YouTube giver
+  om dagen. Kommandoen nægter derfor at køre mere end én gang i døgnet
+  (`--force` springer den grænse over). Med 10 genrer bruges 1.000 enheder.
+- **Nøglen** står i `YOUTUBE_API_KEY` og skrives aldrig ud: fejlbeskeder
+  nævner kun YouTubes svar, fx `quotaExceeded`.
+- **En video, der ikke hører til,** fjerner admin med "Fjern" på
+  `/type-beats`. Den bliver liggende som skjult, så den ikke kommer igen.
+- Slettes en genre, går dens type beats med.
+- Kør den én gang i døgnet med cron. Se DEPLOY.md.
+
+## Beats fra YouTube (admin henter lyd)
+
+Det her er noget andet end type beats ovenfor: admin henter lyden fra en
+bestemt video og gør den til et beat i hjulet.
 
 På `/admin` kan man sætte et link ind, skrive en titel og vælge genre, så
 henter serveren selv lyden — samme opskrift som "YouTube → WAV"-scriptet:

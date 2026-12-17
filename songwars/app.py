@@ -12,6 +12,8 @@ alle ens enheder og gemmes for altid (accounts.py).
     python app.py ryd          slet udloebne lobbyer og gamle afleveringer nu
     python app.py adgangskode <brugernavn>
                                ny adgangskode til en konto (glemt adgangskode)
+    python app.py fetch-yt [--force]
+                               hent type beats fra YouTube (hoejst en gang i doegnet)
 
 I drift koeres den med gunicorn bag nginx. Se README.md og DEPLOY.md.
 
@@ -62,6 +64,7 @@ from game import (
 from admin import bp as admin_bp, is_admin
 from accounts import bp as accounts_bp, current_user, profile_for_page
 from daily import bp as daily_bp
+import ytbeats
 
 app = Flask(__name__)
 logging.getLogger("songwars").addHandler(default_handler)
@@ -81,6 +84,7 @@ app.config.update(
 app.register_blueprint(admin_bp)
 app.register_blueprint(accounts_bp)
 app.register_blueprint(daily_bp)
+app.register_blueprint(ytbeats.bp)
 
 
 @app.teardown_appcontext
@@ -1099,6 +1103,8 @@ if __name__ == "__main__":
         print("Slettet: {0} lobbyer, {1} filer.".format(lobbies, files))
     elif args[:1] == ["adgangskode"] and len(args) == 2:
         reset_password(args[1])
+    elif args[:1] == ["fetch-yt"]:
+        sys.exit(ytbeats.cli(force="--force" in args))
     else:
         app.config["SESSION_COOKIE_SECURE"] = False   # udviklingsserveren er http
         app.run(host="127.0.0.1", port=8092, debug="--debug" in args)

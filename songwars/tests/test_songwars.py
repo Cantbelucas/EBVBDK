@@ -1071,6 +1071,160 @@ check("youtube: admin-siden viser formular og hentninger", "Hent fra YouTube" in
 for r_ in database.connect().execute("SELECT id FROM beats WHERE source LIKE 'youtube:%'").fetchall():
     post(adm, "/admin/beat/%s/slet" % r_[0]); flashes(adm)
 
+# ---------- type beats fra YouTube (kun links og indlejring) ----------
+import json as json_mod  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.parse  # noqa: E402
+import ytbeats  # noqa: E402
+
+YT_KEY = "test-noegle-HEMMELIG-123"
+yt_calls = []
+
+
+class FakeResp:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def yt_item(vid, title, channel="Prod &amp; Co", cid="UCabcdefghijklmnopqrstuv"):
+    return {"id": {"kind": "youtube#video", "videoId": vid},
+            "snippet": {"title": title, "channelTitle": channel, "channelId": cid,
+                        "publishedAt": "2026-06-01T12:00:00Z"}}
+
+
+def fake_yt(req, timeout=None):
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+    yt_calls.append(q)
+    genre = q["q"][0].rsplit(" type beat", 1)[0]
+    n = len(yt_calls)
+    items = [yt_item("dup00000000", "Delt &quot;beat&quot;"),           # samme video i alle genrer
+             yt_item(("g%d" % n).ljust(11, "x"), "%s type beat &#39;Natlys&#39;" % genre),
+             yt_item("for-kort", "Ugyldigt id"),
+             {"id": {"kind": "youtube#channel", "channelId": "UCx"}, "snippet": {}}]
+    return FakeResp(json_mod.dumps({"items": items}).encode())
+
+
+def yt_db():
+    return database.connect()
+
+
+yt_db_conn = yt_db()
+yt_genres = [r["name"] for r in yt_db_conn.execute("SELECT name FROM genres ORDER BY name")]
+cols = {r["name"] for r in yt_db_conn.execute("PRAGMA table_info(yt_beats)")}
+check("yt_beats-tabellen findes efter opstart",
+      {"genre", "video_id", "title", "channel", "published_at", "added_at"} <= cols, cols)
+check("der er genrer at soege paa", len(yt_genres) >= 2, yt_genres)
+
+ytbeats._urlopen = fake_yt
+os.environ.pop("YOUTUBE_API_KEY", None)
+try:
+    ytbeats.fetch_all(yt_db_conn)
+    no_key = None
+except ytbeats.FetchError as exc:
+    no_key = str(exc)
+check("uden YOUTUBE_API_KEY: klar besked og ingen soegning", no_key and "YOUTUBE_API_KEY" in no_key and not yt_calls, no_key)
+check("en koersel uden noegle taeller ikke som dagens koersel", ytbeats._last_run(yt_db_conn) == 0.0)
+
+os.environ["YOUTUBE_API_KEY"] = YT_KEY
+added, known, errors = ytbeats.fetch_all(yt_db_conn)
+q0 = yt_calls[0]
+year_ago = time.strftime("%Y-%m-%d", time.gmtime(clock[0] - 365 * 86400))
+check("en soegning pr. genre", len(yt_calls) == len(yt_genres), len(yt_calls))
+check("soegningen: <genre> type beat, video, relevans, 10 resultater, noeglen fra miljoeet",
+      q0["q"] == [yt_genres[0] + " type beat"] and q0["type"] == ["video"] and q0["order"] == ["relevance"]
+      and q0["maxResults"] == ["10"] and q0["key"] == [YT_KEY] and q0["part"] == ["snippet"], q0)
+check("kun fra det seneste aar (publishedAfter)", q0["publishedAfter"][0].startswith(year_ago), q0["publishedAfter"])
+check("nye og kendte taelles: den delte video gemmes kun en gang",
+      added == len(yt_genres) + 1 and known == len(yt_genres) - 1 and not errors, (added, known, errors))
+rows = yt_db_conn.execute("SELECT * FROM yt_beats ORDER BY id").fetchall()
+check("ugyldige id'er og kanaler springes over", all(len(r["video_id"]) == 11 for r in rows)
+      and not any(r["video_id"] == "for-kort" for r in rows))
+check("titler og kanalnavne afkodes (html.unescape)",
+      rows[0]["title"] == 'Delt "beat"' and rows[0]["channel"] == "Prod & Co"
+      and any("'Natlys'" in r["title"] for r in rows), [r["title"] for r in rows])
+
+before = len(yt_calls)
+try:
+    ytbeats.fetch_all(yt_db_conn)
+    again = None
+except ytbeats.FetchError as exc:
+    again = str(exc)
+check("hoejst en koersel i doegnet (kvoten)", again and "doegnet" in again and len(yt_calls) == before, again)
+clock[0] += 21 * 3600
+added2, known2, _ = ytbeats.fetch_all(yt_db_conn)
+check("naeste dag: kendte videoer springes over", added2 == len(yt_genres) and known2 == len(yt_genres), (added2, known2))
+ytbeats.fetch_all(yt_db_conn, force=True)
+check("--force springer doegngraensen over", len(yt_calls) == before + 2 * len(yt_genres))
+
+
+def quota_yt(req, timeout=None):
+    yt_calls.append(req.full_url)
+    body = json_mod.dumps({"error": {"code": 403, "errors": [{"reason": "quotaExceeded"}]}}).encode()
+    raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(body))
+
+
+ytbeats._urlopen = quota_yt
+before = len(yt_calls)
+added3, known3, errors3 = ytbeats.fetch_all(yt_db_conn, force=True)
+check("kvoten brugt op: stopper efter foerste genre og siger hvorfor",
+      len(yt_calls) == before + 1 and len(errors3) == 1 and "quotaExceeded" in errors3[0], errors3)
+check("noeglen staar aldrig i en fejlbesked", YT_KEY not in " ".join(errors3))
+out = io.StringIO()
+real_stdout, sys.stdout = sys.stdout, out
+try:
+    code_yt = ytbeats.cli(force=True)
+finally:
+    sys.stdout = real_stdout
+check("fetch-yt: exit 1 naar intet lykkes, og noeglen skrives ikke ud",
+      code_yt == 1 and YT_KEY not in out.getvalue() and "quotaExceeded" in out.getvalue(), out.getvalue())
+ytbeats._urlopen = fake_yt
+
+pub = client()
+r = pub.get("/type-beats")
+body = r.get_data(as_text=True)
+check("siden /type-beats svarer", r.status_code == 200)
+check("afspilleren er youtube-nocookie.com/embed/<id>",
+      'src="https://www.youtube-nocookie.com/embed/dup00000000"' in body)
+check("kanalnavnet linker til kanalen", 'href="https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv"' in body
+      and "Prod &amp; Co" in body)
+check("afspilleren faar en referrer (ellers afviser YouTube den)", 'referrerpolicy="strict-origin-when-cross-origin"' in body)
+check("ingen inline-scripts eller -styles paa siden",
+      not re.search(r"<script(?![^>]*\bsrc=)|\son[a-z]+=|\sstyle=\"", body))
+check("CSP tillader kun youtube-nocookie.com i iframes",
+      "frame-src https://www.youtube-nocookie.com;" in r.headers["Content-Security-Policy"])
+check("menuen linker til type beats", 'href="/type-beats"' in pub.get("/").get_data(as_text=True))
+check("en gaest faar ingen fjern-knap", "/slet" not in body)
+
+hide_id = rows[0]["id"]
+r = post(pub, "/type-beats/%d/slet" % hide_id)
+check("kun admin kan fjerne en video", yt_db_conn.execute(
+    "SELECT hidden FROM yt_beats WHERE id = ?", (hide_id,)).fetchone()["hidden"] == 0, r.status_code)
+post(adm, "/admin/login", {"password": "admin-password-123"})   # uret er skruet et doegn frem
+adm.token = csrf(adm)                                              # login giver en ny session
+r = post(adm, "/type-beats/%d/slet" % hide_id)
+body = pub.get("/type-beats").get_data(as_text=True)
+check("admin fjerner en video: den forsvinder fra siden", r.status_code == 302 and "dup00000000" not in body)
+ytbeats.fetch_all(yt_db_conn, force=True)
+check("og naeste koersel henter den ikke frem igen", "dup00000000" not in pub.get("/type-beats").get_data(as_text=True))
+
+yt_db_conn.execute("INSERT INTO genres (name, created_at) VALUES ('Typebeat-testgenre', 0)")
+gid = yt_db_conn.execute("SELECT id FROM genres WHERE name = 'Typebeat-testgenre'").fetchone()["id"]
+yt_db_conn.execute("INSERT INTO yt_beats (genre, video_id, title, channel, added_at) VALUES (?, 'zzzzzzzzzzz', 't', 'c', 0)", (gid,))
+yt_db_conn.commit()
+post(adm, "/admin/genre/%d/slet" % gid)
+check("slettes genren, gaar dens type beats med", not yt_db_conn.execute(
+    "SELECT 1 FROM yt_beats WHERE video_id = 'zzzzzzzzzzz'").fetchone())
+yt_db_conn.close()
+
 # ---------- migrering ----------
 import sqlite3  # noqa: E402
 old_db = DATA / "gammel.db"

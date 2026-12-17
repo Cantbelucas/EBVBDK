@@ -22,7 +22,7 @@ COPY --from=deno /deno /usr/local/bin/deno
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py core.py database.py game.py admin.py audio.py youtube.py accounts.py daily.py ./
+COPY app.py core.py database.py game.py admin.py audio.py youtube.py accounts.py daily.py ytbeats.py ./
 COPY templates/ templates/
 COPY static/ static/
 

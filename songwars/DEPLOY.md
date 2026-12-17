@@ -204,6 +204,62 @@ ssh lucas@dinserver "cd /opt/ebvb-src && sudo git pull && cd /opt/songwars && do
 
 Databasen og filerne ligger i `data/`, som hverken git eller imaget rører.
 
+## Type beats fra YouTube
+
+`/type-beats` viser type beats fra YouTube under hver genre. Der hentes
+aldrig lyd, kun links. Tre ting på serveren:
+
+**1. Nøglen.** `YOUTUBE_API_KEY` skal stå i `/opt/songwars/.env` (samme fil
+som de andre). Containeren læser `.env`, når den startes, så efter en ny
+eller ændret nøgle:
+
+```bash
+ssh lucas@dinserver "cd /opt/songwars && docker compose up -d"
+```
+
+**2. CSP'en i nginx.** Ellers blokerer browseren afspilleren. I
+`~/stack/nginx/conf.d/songwars.conf` skal `frame-src` med i
+`Content-Security-Policy`-linjen. Find den her del af linjen:
+
+```
+font-src 'self'; form-action 'self';
+```
+
+og gør den til:
+
+```
+font-src 'self'; frame-src https://www.youtube-nocookie.com; form-action 'self';
+```
+
+Hele linjen skal svare til `nginx.songwars.conf.example`. Tjek og genindlæs:
+
+```bash
+ssh lucas@dinserver "grep -c youtube-nocookie ~/stack/nginx/conf.d/songwars.conf && docker exec nginx nginx -t && docker exec nginx nginx -s reload"
+```
+
+Den første tal skal være `1`. Appen sender selv samme politik, men når
+nginx også sender en, skal begge tillade det: browseren følger dem begge.
+
+**3. Hent én gang i døgnet med cron.** På værten, som den bruger der kører
+docker (`crontab -e`):
+
+```
+15 4 * * * cd /opt/ebvb-src/songwars && docker compose exec -T songwars python app.py fetch-yt >> $HOME/songwars-yt.log 2>&1
+```
+
+Det er kl. 4.15 hver nat (serverens tidszone). `-T` fordi cron ikke har en
+terminal. Hver søgning koster 100 af YouTubes 10.000 daglige enheder, så
+kommandoen nægter selv at køre to gange i døgnet. Første gang kan du køre
+den i hånden for at se, at nøglen virker:
+
+```bash
+ssh lucas@dinserver "cd /opt/ebvb-src/songwars && docker compose exec -T songwars python app.py fetch-yt"
+```
+
+Den svarer `Type beats: N nye, M kendte i forvejen.` Siger den
+`quotaExceeded` eller `keyInvalid`, er det nøglen eller kvoten i Google
+Cloud Console, ikke appen.
+
 ## Logs, oprydning og backup
 
 ```bash

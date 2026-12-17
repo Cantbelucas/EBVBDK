@@ -165,6 +165,7 @@ CLEANUP_EVERY = 600
 # server-blokken mangler en linje - og den kan testes lokalt.
 CSP = ("default-src 'none'; script-src 'self'; connect-src 'self'; "
        "img-src 'self' data:; media-src 'self'; style-src 'self'; font-src 'self'; "
+       "frame-src https://www.youtube-nocookie.com; "      # type beats (ytbeats.py)
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 
 

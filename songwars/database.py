@@ -181,6 +181,20 @@ CREATE TABLE IF NOT EXISTS hits (
     at    REAL NOT NULL
 );
 
+-- Type beats fra YouTube: kun links og indlejring (ytbeats.py).
+CREATE TABLE IF NOT EXISTS yt_beats (
+    id            INTEGER PRIMARY KEY,
+    genre         INTEGER NOT NULL REFERENCES genres(id) ON DELETE CASCADE,
+    video_id      TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    channel       TEXT NOT NULL,
+    channel_id    TEXT NOT NULL DEFAULT '',
+    published_at  TEXT NOT NULL DEFAULT '',
+    added_at      REAL NOT NULL,
+    hidden        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS yt_beats_genre ON yt_beats(genre, added_at);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

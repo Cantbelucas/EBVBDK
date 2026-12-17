@@ -2419,3 +2419,17 @@ html[data-motion="off"] .crows { display: none; }
 html[data-motion="off"] .check__ring, html[data-motion="off"] .check__mark { stroke-dashoffset: 0; }
 html[data-motion="off"] .shimmer, html[data-motion="off"] .phase-pill.is-loading,
 html[data-motion="off"] #waiting-line, html[data-motion="off"] .screen-team__state { color: var(--muted); background: none; }
+
+/* ---------- Type beats fra YouTube (ytbeats.py) ----------
+   YouTubes egen afspiller i et 16:9-felt; titlen og kanalen under. */
+.yt + .yt { margin-top: var(--s6); }
+.yt__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s5) var(--s4);
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.yt__item { display: grid; gap: var(--s1); align-content: start; min-width: 0; }
+.yt__frame { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000;
+             margin-bottom: var(--s1); }
+.yt__title { font-weight: 600; font-size: var(--fs-small); line-height: 1.35; overflow-wrap: anywhere;
+             display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.yt__channel { font-size: var(--fs-small); color: var(--muted); }
+.yt__channel a { color: var(--accent); }
+.yt__item form { margin-top: var(--s1); }

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Type beats · Songwars{% endblock %}
+{% block mainclass %}wrap{% endblock %}
+
+{% block body %}
+<h1 class="page-title" data-wave>Type beats</h1>
+<p class="muted wars__intro">Inspiration fra YouTube, pr. genre. Videoerne afspilles hos YouTube,
+  og kanalnavnet fører til produceren.</p>
+
+{% if not any_beats %}
+  <section class="card">
+    <p class="empty">Der er ingen type beats endnu. De hentes én gang i døgnet.</p>
+  </section>
+{% endif %}
+
+{% for g in genres if g.beats %}
+  <section class="card yt" aria-label="{{ g.name }}">
+    <h2 class="card__title">{{ g.name }}</h2>
+    <ul class="yt__list">
+      {% for b in g.beats %}
+        <li class="yt__item">
+          <iframe class="yt__frame" src="{{ b.embed }}" title="{{ b.title }}" loading="lazy"
+                  referrerpolicy="strict-origin-when-cross-origin"
+                  allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <p class="yt__title">{{ b.title }}</p>
+          <p class="yt__channel">
+            {% if b.channel_url %}<a href="{{ b.channel_url }}" target="_blank" rel="noopener noreferrer">{{ b.channel }}</a>
+            {% else %}{{ b.channel }}{% endif %}
+          </p>
+          {% if admin %}
+            <form method="post" action="{{ url_for('typebeats.delete', bid=b.id) }}" data-confirm="Fjern videoen fra listen?">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button class="btn btn--quiet btn--small" type="submit">Fjern</button>
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endfor %}
+
+<p class="foot"><a href="{{ url_for('home') }}">Til forsiden</a></p>
+{% endblock %}

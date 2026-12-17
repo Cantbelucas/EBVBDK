@@ -77,9 +77,10 @@ server {
     # blokeret. Uden font-src gaar det samme ud over de selvhostede fonte i
     # static/fonts/ - siden falder tilbage til systemets skrift. form-action,
     # base-uri og frame-ancestors falder ikke tilbage til default-src og skal
-    # staa for sig.
+    # staa for sig. frame-src er til afspillerne paa /type-beats: kun
+    # youtube-nocookie.com maa vises i en iframe.
     add_header Content-Security-Policy
-        "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" always;
+        "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; font-src 'self'; frame-src https://www.youtube-nocookie.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" always;
 
     server_tokens off;
 }
