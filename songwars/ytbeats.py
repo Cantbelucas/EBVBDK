@@ -37,6 +37,7 @@ bp = Blueprint("typebeats", __name__)
 
 API = "https://www.googleapis.com/youtube/v3/search"
 EMBED = "https://www.youtube-nocookie.com/embed/"
+WATCH = "https://www.youtube.com/watch?v="          # til admins "Tilfoej til Songwars"
 CHANNEL = "https://www.youtube.com/channel/"
 PER_SEARCH = 10            # maxResults pr. genre
 SHOW_PER_GENRE = 12        # de nyeste pr. genre paa siden
@@ -190,15 +191,26 @@ def cli(force=False):
 @bp.get("/type-beats")
 def page():
     conn = db()
+    admin = is_admin()
+    # Admin kan goere en type beat til et beat i hjulet. Det er admins
+    # almindelige hentning fra YouTube (admin.admin_youtube), som henter
+    # lyden - listen her henter aldrig noget selv.
+    in_wheel = fetching = set()
+    if admin:
+        in_wheel = {r["source"][len("youtube:"):] for r in conn.execute(
+            "SELECT source FROM beats WHERE source LIKE 'youtube:%'")}
+        fetching = {r["video"] for r in conn.execute(
+            "SELECT video FROM imports WHERE status = 'running'")}
     genres = []
     for g in conn.execute("SELECT id, name FROM genres ORDER BY name").fetchall():
         rows = conn.execute(
             "SELECT id, video_id, title, channel, channel_id FROM yt_beats WHERE genre = ?"
             " AND hidden = 0 ORDER BY added_at DESC, published_at DESC LIMIT ?", (g["id"], SHOW_PER_GENRE)).fetchall()
-        genres.append({"name": g["name"], "beats": [dict(r, embed=EMBED + r["video_id"],
-                       channel_url=CHANNEL + r["channel_id"] if r["channel_id"] else "")
-                       for r in rows]})
-    return render_template("typebeats.html", genres=genres, admin=is_admin(),
+        genres.append({"id": g["id"], "name": g["name"], "beats": [dict(
+            r, embed=EMBED + r["video_id"], watch=WATCH + r["video_id"],
+            channel_url=CHANNEL + r["channel_id"] if r["channel_id"] else "",
+            in_wheel=r["video_id"] in in_wheel, fetching=r["video_id"] in fetching) for r in rows]})
+    return render_template("typebeats.html", genres=genres, admin=admin,
                            any_beats=any(g["beats"] for g in genres))
 
 

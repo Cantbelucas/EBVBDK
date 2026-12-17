@@ -2432,4 +2432,7 @@ html[data-motion="off"] #waiting-line, html[data-motion="off"] .screen-team__sta
              display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .yt__channel { font-size: var(--fs-small); color: var(--muted); }
 .yt__channel a { color: var(--accent); }
-.yt__item form { margin-top: var(--s1); }
+.yt__admin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2); }
+.yt__admin .btn--go { padding: 0 var(--s4); }
+.yt__state { font-size: var(--fs-small); font-weight: 600; color: var(--muted); }
+.yt__state.is-in { color: var(--good); }

@@ -1216,6 +1216,30 @@ check("admin fjerner en video: den forsvinder fra siden", r.status_code == 302 a
 ytbeats.fetch_all(yt_db_conn, force=True)
 check("og naeste koersel henter den ikke frem igen", "dup00000000" not in pub.get("/type-beats").get_data(as_text=True))
 
+# "Tilfoej til Songwars": admins almindelige hentning, fra listen.
+check("en gaest ser ingen Tilfoej-knap", "Tilføj til Songwars" not in pub.get("/type-beats").get_data(as_text=True))
+pick = yt_db_conn.execute("SELECT y.video_id, y.genre, g.name FROM yt_beats y JOIN genres g ON g.id = y.genre"
+                          " WHERE y.hidden = 0 AND y.video_id LIKE 'g%' ORDER BY y.id LIMIT 1").fetchone()
+body = adm.get("/type-beats").get_data(as_text=True)
+check("admin ser Tilfoej til Songwars med videoens link og genre",
+      "Tilføj til Songwars" in body and 'value="https://www.youtube.com/watch?v=%s"' % pick["video_id"] in body
+      and 'name="genre" value="%d"' % pick["genre"] in body and 'action="/admin/youtube"' in body)
+fake["mode"] = "ok"
+r = post(adm, "/admin/youtube", {"url": "https://www.youtube.com/watch?v=" + pick["video_id"],
+                                 "genre": str(pick["genre"]), "title": "", "from": "type-beats"})
+added_beat = yt_db_conn.execute("SELECT genre_id FROM beats WHERE source = ?", ("youtube:" + pick["video_id"],)).fetchone()
+check("Tilfoej: beatet hentes ind i den rigtige genre, og man kommer tilbage til listen",
+      r.status_code == 302 and r.headers["Location"].endswith("/type-beats")
+      and added_beat and added_beat["genre_id"] == pick["genre"], (r.status_code, r.headers.get("Location"), added_beat))
+flashes(adm)
+body = adm.get("/type-beats").get_data(as_text=True)
+item = body.split(pick["video_id"])[-1][:1500]
+check("bagefter staar videoen som I hjulet", "I hjulet" in item and "Tilføj til Songwars" not in item.split("</li>")[0])
+r = post(adm, "/admin/youtube", {"url": "https://www.youtube.com/watch?v=" + pick["video_id"],
+                                 "genre": str(pick["genre"]), "from": "https://ond.example"})
+check("from kan ikke sende en videre til en anden side", r.headers["Location"].endswith("/admin"))
+flashes(adm)
+
 yt_db_conn.execute("INSERT INTO genres (name, created_at) VALUES ('Typebeat-testgenre', 0)")
 gid = yt_db_conn.execute("SELECT id FROM genres WHERE name = 'Typebeat-testgenre'").fetchone()["id"]
 yt_db_conn.execute("INSERT INTO yt_beats (genre, video_id, title, channel, added_at) VALUES (?, 'zzzzzzzzzzz', 't', 'c', 0)", (gid,))

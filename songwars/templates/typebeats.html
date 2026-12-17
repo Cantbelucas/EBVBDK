@@ -28,10 +28,27 @@
             {% else %}{{ b.channel }}{% endif %}
           </p>
           {% if admin %}
-            <form method="post" action="{{ url_for('typebeats.delete', bid=b.id) }}" data-confirm="Fjern videoen fra listen?">
-              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-              <button class="btn btn--quiet btn--small" type="submit">Fjern</button>
-            </form>
+            <div class="yt__admin">
+              {% if b.in_wheel %}
+                <span class="yt__state is-in">I hjulet</span>
+              {% elif b.fetching %}
+                <span class="yt__state">Henter …</span>
+              {% else %}
+                {# Admins almindelige hentning fra YouTube: lyden bliver et beat i genren. #}
+                <form method="post" action="{{ url_for('admin.admin_youtube') }}" data-busy="Henter …">
+                  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                  <input type="hidden" name="url" value="{{ b.watch }}">
+                  <input type="hidden" name="genre" value="{{ g.id }}">
+                  <input type="hidden" name="title" value="">
+                  <input type="hidden" name="from" value="type-beats">
+                  <button class="btn btn--go btn--small" type="submit">Tilføj til Songwars</button>
+                </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('typebeats.delete', bid=b.id) }}" data-confirm="Fjern videoen fra listen?">
+                <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                <button class="btn btn--quiet btn--small" type="submit">Fjern</button>
+              </form>
+            </div>
           {% endif %}
         </li>
       {% endfor %}

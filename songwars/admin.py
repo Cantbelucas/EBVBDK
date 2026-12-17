@@ -240,7 +240,10 @@ def recent_imports(conn):
 @bp.post("/admin/youtube")
 @admin_required
 def admin_youtube():
-    back = url_for("admin.admin")
+    # Fra "Tilfoej til Songwars" paa /type-beats: tilbage dertil. Kun den
+    # ene faste side - aldrig en adresse fra formularen.
+    from_list = request.form.get("from") == "type-beats"
+    back = url_for("typebeats.page") if from_list else url_for("admin.admin")
     vid = youtube.video_id(request.form.get("url"))
     title = clean_text(request.form.get("title"), TITLE_MAX)
     try:
@@ -267,7 +270,8 @@ def admin_youtube():
         (vid, title, gid, t, t)).lastrowid
     conn.commit()
     spawn(run_import, import_id)
-    flash("Henter beatet fra YouTube … Det tager typisk 10–30 sekunder.")
+    flash("Henter beatet fra YouTube … Det tager typisk 10–30 sekunder."
+          + (" Status og fejl står på admin-siden." if from_list else ""))
     return redirect(back)
 
 
