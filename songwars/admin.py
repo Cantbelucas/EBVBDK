@@ -213,6 +213,44 @@ def run_import(import_id):
         conn.close()
 
 
+QUEUE_IDLE_SECONDS = 120     # en koe uden fremgang saa laenge, er stoppet (genstart)
+
+
+def queue_imports(conn, jobs):
+    """Saet hentninger i koe - [(video, genre_id), ...] - og start en
+    arbejder. Koeen hentes et beat ad gangen: skaansomt mod YouTube."""
+    t = now()
+    for vid, gid in jobs:
+        conn.execute("INSERT INTO imports (video, title, genre_id, status, message, created_at, updated_at)"
+                     " VALUES (?, '', ?, 'queued', 'I kø', ?, ?)", (vid, gid, t, t))
+    conn.commit()
+    spawn(run_queue)
+
+
+def run_queue():
+    """Hent koeen, en ad gangen, til den er tom. Hver raekke tages med en
+    atomisk UPDATE, saa to arbejdere (fx en i hver gunicorn-proces) aldrig
+    henter den samme."""
+    while True:
+        conn = connect()
+        try:
+            row = conn.execute("SELECT id FROM imports WHERE status = 'queued' ORDER BY id LIMIT 1").fetchone()
+            if row is None:
+                return
+            t = now()
+            # created_at = starttidspunktet, saa "doed efter et kvarter" regnes
+            # fra da hentningen begyndte, ikke fra da den kom i koe.
+            claimed = conn.execute(
+                "UPDATE imports SET status = 'running', message = '', created_at = ?, updated_at = ?"
+                " WHERE id = ? AND status = 'queued'", (t, t, row["id"])).rowcount == 1
+            conn.execute("UPDATE imports SET updated_at = ? WHERE status = 'queued'", (t,))   # koeen lever
+            conn.commit()
+        finally:
+            conn.close()
+        if claimed:
+            run_import(row["id"])
+
+
 def finish_import(conn, import_id, status, message):
     conn.execute("UPDATE imports SET status = ?, message = ?, updated_at = ? WHERE id = ?",
                  (status, message, now(), import_id))
@@ -228,9 +266,18 @@ def recent_imports(conn):
                  ("Hentningen blev afbrudt. Serveren blev nok genstartet. Prøv igen.", t,
                   t - YT_STALE_SECONDS))
     conn.commit()
+    # En koe der staar stille uden at noget hentes (serveren blev genstartet
+    # midt i), startes igen i stedet for at blive kasseret.
+    idle = conn.execute("SELECT MAX(updated_at) FROM imports WHERE status = 'queued'").fetchone()[0]
+    if idle is not None and idle < t - QUEUE_IDLE_SECONDS and not conn.execute(
+            "SELECT 1 FROM imports WHERE status = 'running'").fetchone():
+        conn.execute("UPDATE imports SET updated_at = ? WHERE status = 'queued'", (t,))
+        conn.commit()
+        spawn(run_queue)
     rows = conn.execute(
         "SELECT i.*, g.name AS genre FROM imports i LEFT JOIN genres g ON g.id = i.genre_id"
-        " WHERE i.status = 'running' OR i.updated_at > ? ORDER BY i.created_at DESC, i.id DESC LIMIT 12",
+        " WHERE i.status IN ('running', 'queued') OR i.updated_at > ?"
+        " ORDER BY i.created_at DESC, i.id DESC LIMIT 40",
         (t - 3600,)).fetchall()
     return [{"id": r["id"], "status": r["status"], "message": r["message"],
              "title": r["title"], "genre": r["genre"] or "",
@@ -260,7 +307,7 @@ def admin_youtube():
     if have:
         return fail(409, "Den video er lagt op før, som {0}.".format(have["title"]), back)
     recent_imports(conn)                               # rydder doede hentninger op foerst
-    if conn.execute("SELECT 1 FROM imports WHERE video = ? AND status = 'running'", (vid,)).fetchone():
+    if conn.execute("SELECT 1 FROM imports WHERE video = ? AND status IN ('running', 'queued')", (vid,)).fetchone():
         return fail(409, "Den video bliver hentet lige nu.", back)
     if conn.execute("SELECT COUNT(*) FROM imports WHERE status = 'running'").fetchone()[0] >= YT_PARALLEL:
         return fail(429, "Der hentes allerede {0} beats. Vent til de er færdige.".format(YT_PARALLEL), back)

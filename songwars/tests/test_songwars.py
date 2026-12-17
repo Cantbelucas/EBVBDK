@@ -1240,6 +1240,62 @@ r = post(adm, "/admin/youtube", {"url": "https://www.youtube.com/watch?v=" + pic
 check("from kan ikke sende en videre til en anden side", r.headers["Location"].endswith("/admin"))
 flashes(adm)
 
+# "Hent alle til hjulet": afkryds flere, de hentes et ad gangen fra en koe.
+body = pub.get("/type-beats").get_data(as_text=True)
+check("en gaest ser ingen afkrydsning eller Hent alle", 'name="pick"' not in body and "Hent alle til hjulet" not in body)
+body = adm.get("/type-beats").get_data(as_text=True)
+check("admin ser afkrydsning (form=pick-form) og Hent alle til hjulet",
+      'name="pick"' in body and 'form="pick-form"' in body and "Hent alle til hjulet" in body
+      and 'id="pick-form"' in body and "typebeats.js" in body)
+free = yt_db_conn.execute(
+    "SELECT y.id, y.video_id, y.genre FROM yt_beats y WHERE y.hidden = 0 AND y.video_id NOT IN"
+    " (SELECT substr(source, 9) FROM beats WHERE source LIKE 'youtube:%') ORDER BY y.id LIMIT 3").fetchall()
+wheel_row = yt_db_conn.execute("SELECT id FROM yt_beats WHERE video_id = ?", (pick["video_id"],)).fetchone()
+hidden_row = yt_db_conn.execute("SELECT id FROM yt_beats WHERE hidden = 1 LIMIT 1").fetchone()
+
+r = post(pub, "/type-beats/hent", {"pick": [str(free[0]["id"])]})
+check("kun admin kan hente alle", not yt_db_conn.execute(
+    "SELECT 1 FROM imports WHERE video = ?", (free[0]["video_id"],)).fetchone())
+r = post(adm, "/type-beats/hent", {})
+check("intet valgt: en besked, ingen koe", "Vælg mindst ét" in " ".join(flashes(adm)))
+
+real_spawn = admin.spawn
+spawned = []
+admin.spawn = lambda fn, *a: spawned.append(fn)              # koeen staar stille, saa den kan ses
+r = post(adm, "/type-beats/hent", {"pick": [str(free[0]["id"]), str(free[1]["id"]),
+                                            str(wheel_row["id"]), str(hidden_row["id"]), "x"]})
+msg = " ".join(flashes(adm))
+queued = yt_db_conn.execute("SELECT video, genre_id, status FROM imports WHERE status = 'queued' ORDER BY id").fetchall()
+check("de valgte saettes i koe med deres genre; i hjulet og skjulte springes over",
+      [(q["video"], q["genre_id"]) for q in queued] == [(free[0]["video_id"], free[0]["genre"]),
+                                                        (free[1]["video_id"], free[1]["genre"])]
+      and spawned == [admin.run_queue] and r.headers["Location"].endswith("/type-beats"), (queued, msg))
+check("beskeden siger hvor mange og hvor mange der blev sprunget over", "2 beats er sat i kø" in msg and "2 var allerede" in msg, msg)
+body = adm.get("/type-beats").get_data(as_text=True)
+item = body.split(free[0]["video_id"])[-1].split("</li>")[0]
+check("en video i koeen staar som I koe og kan ikke vaelges igen", "I kø" in item and 'name="pick" value="%d"' % free[0]["id"] not in body)
+r = post(adm, "/type-beats/hent", {"pick": [str(free[0]["id"])]})
+check("valgt igen mens den er i koe: ikke to gange", "allerede i hjulet eller ved at blive hentet" in " ".join(flashes(adm))
+      and yt_db_conn.execute("SELECT COUNT(*) FROM imports WHERE video = ?", (free[0]["video_id"],)).fetchone()[0] == 1)
+
+clock[0] += admin.QUEUE_IDLE_SECONDS + 5                     # "serveren blev genstartet midt i koeen"
+spawned.clear()
+adm.get("/admin/hentninger")
+check("en koe der staar stille, startes igen", spawned == [admin.run_queue], spawned)
+admin.spawn = real_spawn
+fake["mode"] = "ok"
+admin.run_queue()
+done = yt_db_conn.execute("SELECT status FROM imports WHERE video IN (?, ?)",
+                          (free[0]["video_id"], free[1]["video_id"])).fetchall()
+landed = yt_db_conn.execute("SELECT genre_id FROM beats WHERE source IN (?, ?) ORDER BY source",
+                            ("youtube:" + free[0]["video_id"], "youtube:" + free[1]["video_id"])).fetchall()
+check("koeen hentes faerdig: begge er beats i hjulet i deres genre",
+      [d["status"] for d in done] == ["done", "done"] and len(landed) == 2, (done, landed))
+check("og staar som I hjulet bagefter", adm.get("/type-beats").get_data(as_text=True)
+      .split(free[1]["video_id"])[-1].split("</li>")[0].count("I hjulet") == 1)
+r = post(adm, "/type-beats/hent", {"pick": [str(i) for i in range(1, 60)]})
+check("hoejst 50 ad gangen", "Højst 50" in " ".join(flashes(adm)))
+
 yt_db_conn.execute("INSERT INTO genres (name, created_at) VALUES ('Typebeat-testgenre', 0)")
 gid = yt_db_conn.execute("SELECT id FROM genres WHERE name = 'Typebeat-testgenre'").fetchone()["id"]
 yt_db_conn.execute("INSERT INTO yt_beats (genre, video_id, title, channel, added_at) VALUES (?, 'zzzzzzzzzzz', 't', 'c', 0)", (gid,))

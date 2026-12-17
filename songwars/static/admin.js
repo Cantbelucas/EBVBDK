@@ -13,7 +13,7 @@
   var url = box.dataset.url;
 
   function running() {
-    return list.querySelector('[data-status="running"]') !== null;
+    return list.querySelector('[data-status="running"], [data-status="queued"]') !== null;
   }
 
   function draw(imports) {
@@ -28,7 +28,7 @@
       what.textContent = (i.title || i.url) + (i.genre ? " · " + i.genre : "");
       var msg = document.createElement("span");
       msg.className = "imports__msg";
-      msg.textContent = i.status === "running" ? "Henter …" : i.message;
+      msg.textContent = i.status === "running" ? "Henter …" : i.status === "queued" ? "I kø" : i.message;
       li.appendChild(what);
       li.appendChild(msg);
       list.appendChild(li);

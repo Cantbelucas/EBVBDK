@@ -1494,6 +1494,7 @@ body[data-phase="spin"]::after {
 .imports__msg { color: var(--muted); }
 .imports__item.is-running { border-left-color: var(--accent); }
 .imports__item.is-running .imports__msg { color: var(--accent); }
+.imports__item.is-queued .imports__msg { color: var(--muted); }
 .imports__item.is-done { border-left-color: var(--good); }
 .imports__item.is-done .imports__msg { color: var(--good); }
 .imports__item.is-failed { border-left-color: var(--bad); }
@@ -2436,3 +2437,27 @@ html[data-motion="off"] #waiting-line, html[data-motion="off"] .screen-team__sta
 .yt__admin .btn--go { padding: 0 var(--s4); }
 .yt__state { font-size: var(--fs-small); font-weight: 600; color: var(--muted); }
 .yt__state.is-in { color: var(--good); }
+
+/* Afkrydsning til "Hent alle til hjulet" (kun admin). */
+.yt__all { justify-self: start; margin: calc(var(--s2) * -1) 0 var(--s4); }
+.yt__pick { display: inline-flex; align-items: center; gap: var(--s2); width: fit-content; margin-bottom: var(--s1);
+            font-size: var(--fs-small); font-weight: 600; color: var(--muted); cursor: pointer; }
+.yt__pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.yt__item:has(.yt__pick input:checked) .yt__frame { outline: 2px solid var(--accent); outline-offset: 3px; }
+.yt__item:has(.yt__pick input:checked) .yt__pick { color: var(--accent); }
+.pickbar {
+  position: sticky;
+  bottom: var(--s4);
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-top: var(--s6);
+  padding: var(--s3) var(--s4);
+  background: rgba(20, 19, 21, 0.94);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+.pickbar__count { font-weight: 600; }
+.is-picking .pickbar__count { color: var(--accent); }

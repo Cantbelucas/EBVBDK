@@ -2,6 +2,10 @@
 {% block title %}Type beats · Songwars{% endblock %}
 {% block mainclass %}wrap{% endblock %}
 
+{% block scripts %}
+{% if pickable %}<script src="{{ asset('typebeats.js') }}" defer></script>{% endif %}
+{% endblock %}
+
 {% block body %}
 <h1 class="page-title" data-wave>Type beats</h1>
 <p class="muted wars__intro">Inspiration fra YouTube, pr. genre. Videoerne afspilles hos YouTube,
@@ -16,9 +20,18 @@
 {% for g in genres if g.beats %}
   <section class="card yt" aria-label="{{ g.name }}">
     <h2 class="card__title">{{ g.name }}</h2>
+    {% if pickable %}
+      <button class="btn btn--quiet btn--small yt__all" type="button" data-pick-all hidden>Vælg alle i {{ g.name }}</button>
+    {% endif %}
     <ul class="yt__list">
       {% for b in g.beats %}
         <li class="yt__item">
+          {% if admin and not b.in_wheel and not b.state %}
+            <label class="yt__pick">
+              <input type="checkbox" name="pick" value="{{ b.id }}" form="pick-form" data-pick>
+              <span>Vælg</span>
+            </label>
+          {% endif %}
           <iframe class="yt__frame" src="{{ b.embed }}" title="{{ b.title }}" loading="lazy"
                   referrerpolicy="strict-origin-when-cross-origin"
                   allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
@@ -31,8 +44,10 @@
             <div class="yt__admin">
               {% if b.in_wheel %}
                 <span class="yt__state is-in">I hjulet</span>
-              {% elif b.fetching %}
+              {% elif b.state == 'running' %}
                 <span class="yt__state">Henter …</span>
+              {% elif b.state == 'queued' %}
+                <span class="yt__state">I kø</span>
               {% else %}
                 {# Admins almindelige hentning fra YouTube: lyden bliver et beat i genren. #}
                 <form method="post" action="{{ url_for('admin.admin_youtube') }}" data-busy="Henter …">
@@ -55,6 +70,16 @@
     </ul>
   </section>
 {% endfor %}
+
+{% if pickable %}
+  {# Afkrydsningerne rundt om paa siden hoerer til den her formular (form="pick-form"). #}
+  <form class="pickbar" id="pick-form" method="post" action="{{ url_for('typebeats.fetch_selected') }}"
+        data-busy="Sætter i kø …">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <span class="pickbar__count" id="pick-count" aria-live="polite">Kryds de beats af, der skal ind i hjulet</span>
+    <button class="btn btn--go" type="submit" id="pick-go">Hent alle til hjulet</button>
+  </form>
+{% endif %}
 
 <p class="foot"><a href="{{ url_for('home') }}">Til forsiden</a></p>
 {% endblock %}

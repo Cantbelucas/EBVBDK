@@ -263,6 +263,11 @@ fra det seneste år, 10 pr. genre. Videoer den har set før, springes over.
   (`--force` springer den grænse over). Med 10 genrer bruges 1.000 enheder.
 - **Nøglen** står i `YOUTUBE_API_KEY` og skrives aldrig ud: fejlbeskeder
   nævner kun YouTubes svar, fx `quotaExceeded`.
+- **Ind i hjulet:** admin kan trykke "Tilføj til Songwars" under en video,
+  eller krydse flere af og trykke "Hent alle til hjulet" (højst 50 ad
+  gangen). Det er admins almindelige hentning fra YouTube, så her hentes
+  lyden. De afkrydsede sættes i kø og hentes ét ad gangen; stopper køen
+  (serveren genstartes), starter den igen af sig selv.
 - **En video, der ikke hører til,** fjerner admin med "Fjern" på
   `/type-beats`. Den bliver liggende som skjult, så den ikke kommer igen.
 - Slettes en genre, går dens type beats med.

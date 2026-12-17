@@ -27,10 +27,10 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, flash, redirect, render_template, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 
-from admin import admin_required, is_admin
-from core import now
+from admin import admin_required, is_admin, queue_imports
+from core import fail, now
 from database import db
 
 bp = Blueprint("typebeats", __name__)
@@ -41,6 +41,7 @@ WATCH = "https://www.youtube.com/watch?v="          # til admins "Tilfoej til So
 CHANNEL = "https://www.youtube.com/channel/"
 PER_SEARCH = 10            # maxResults pr. genre
 SHOW_PER_GENRE = 12        # de nyeste pr. genre paa siden
+MAX_PICK = 50              # "Hent alle til hjulet": hoejst saa mange ad gangen
 MIN_GAP = 20 * 3600        # "en gang i doegnet", med luft til at cron driver lidt
 VIDEO_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CHANNEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -195,12 +196,10 @@ def page():
     # Admin kan goere en type beat til et beat i hjulet. Det er admins
     # almindelige hentning fra YouTube (admin.admin_youtube), som henter
     # lyden - listen her henter aldrig noget selv.
-    in_wheel = fetching = set()
+    in_wheel, busy = set(), {}
     if admin:
-        in_wheel = {r["source"][len("youtube:"):] for r in conn.execute(
-            "SELECT source FROM beats WHERE source LIKE 'youtube:%'")}
-        fetching = {r["video"] for r in conn.execute(
-            "SELECT video FROM imports WHERE status = 'running'")}
+        in_wheel = _in_wheel(conn)
+        busy = _busy(conn)
     genres = []
     for g in conn.execute("SELECT id, name FROM genres ORDER BY name").fetchall():
         rows = conn.execute(
@@ -209,9 +208,50 @@ def page():
         genres.append({"id": g["id"], "name": g["name"], "beats": [dict(
             r, embed=EMBED + r["video_id"], watch=WATCH + r["video_id"],
             channel_url=CHANNEL + r["channel_id"] if r["channel_id"] else "",
-            in_wheel=r["video_id"] in in_wheel, fetching=r["video_id"] in fetching) for r in rows]})
-    return render_template("typebeats.html", genres=genres, admin=admin,
-                           any_beats=any(g["beats"] for g in genres))
+            in_wheel=r["video_id"] in in_wheel, state=busy.get(r["video_id"], "")) for r in rows]})
+    pickable = any(not b["in_wheel"] and not b["state"] for g in genres for b in g["beats"])
+    return render_template("typebeats.html", genres=genres, admin=admin, pickable=admin and pickable,
+                           max_pick=MAX_PICK, any_beats=any(g["beats"] for g in genres))
+
+
+def _in_wheel(conn):
+    """Video-id'er der allerede er beats i hjulet."""
+    return {r["source"][len("youtube:"):] for r in conn.execute(
+        "SELECT source FROM beats WHERE source LIKE 'youtube:%'")}
+
+
+def _busy(conn):
+    """Video-id -> 'queued' eller 'running' for dem der er i gang."""
+    return {r["video"]: r["status"] for r in conn.execute(
+        "SELECT video, status FROM imports WHERE status IN ('queued', 'running')")}
+
+
+@bp.post("/type-beats/hent")
+@admin_required
+def fetch_selected():
+    """"Hent alle til hjulet": de afkrydsede saettes i koe og hentes et ad
+    gangen med admins almindelige hentning. Dem der allerede er i hjulet
+    eller i gang, springes over."""
+    back = url_for("typebeats.page")
+    ids = [int(x) for x in request.form.getlist("pick") if x.isdigit()]
+    if not ids:
+        return fail(400, "Vælg mindst ét beat først.", back)
+    if len(ids) > MAX_PICK:
+        return fail(400, "Højst {0} ad gangen.".format(MAX_PICK), back)
+    conn = db()
+    rows = conn.execute(
+        "SELECT y.video_id, y.genre FROM yt_beats y JOIN genres g ON g.id = y.genre"
+        " WHERE y.hidden = 0 AND y.id IN ({0}) ORDER BY y.id".format(",".join("?" * len(ids))), ids).fetchall()
+    skip = _in_wheel(conn) | set(_busy(conn))
+    jobs = [(r["video_id"], r["genre"]) for r in rows if r["video_id"] not in skip]
+    if not jobs:
+        return fail(409, "De valgte er allerede i hjulet eller ved at blive hentet.", back)
+    queue_imports(conn, jobs)
+    skipped = len(ids) - len(jobs)
+    flash("{0} {1} i kø og hentes ét ad gangen.{2} Status står på admin-siden.".format(
+        len(jobs), "beat er sat" if len(jobs) == 1 else "beats er sat",
+        " {0} var allerede i hjulet eller i gang.".format(skipped) if skipped else ""))
+    return redirect(back)
 
 
 @bp.post("/type-beats/<int:bid>/slet")

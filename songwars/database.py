@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS imports (
     video       TEXT NOT NULL,
     title       TEXT NOT NULL DEFAULT '',
     genre_id    INTEGER NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'running',   -- running, done, failed
+    status      TEXT NOT NULL DEFAULT 'running',   -- queued, running, done, failed
     message     TEXT NOT NULL DEFAULT '',
     beat_id     TEXT,
     created_at  REAL NOT NULL,
