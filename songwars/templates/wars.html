@@ -1,14 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Tidligere wars — Songwars{% endblock %}
+{% block title %}Tidligere wars · Songwars{% endblock %}
 {% block mainclass %}wrap{% endblock %}
 
 {% block body %}
 <h1 class="page-title" data-wave>Tidligere wars</h1>
-<p class="muted wars__intro">De runder du har været med i fra den her browser. Numrene gemmes i {{ keep_days }} dage.</p>
+{% if user %}
+  <p class="muted wars__intro">Dine runder fra alle dine enheder, logget ind som {{ user.name }}.
+    {% if forever %}De gemmes, indtil du selv sletter dem.{% else %}De gemmes i {{ account_days }} dage.{% endif %}</p>
+{% else %}
+  <p class="muted wars__intro">De runder du har været med i fra den her browser. Numrene gemmes i {{ keep_days }} dage.
+    <a href="{{ url_for('konto.account') }}">Lav en konto</a> for at gemme dem{% if forever %} for altid{% endif %}
+    og se dem på alle dine enheder.</p>
+{% endif %}
 
 {% if not wars %}
   <section class="card">
-    <p class="empty">Du har ikke været med i nogen wars endnu — eller de er over {{ keep_days }} dage gamle.</p>
+    <p class="empty">{% if page > 1 %}Der er ikke flere.{% elif user %}Du har ikke været med i nogen wars endnu.{% else %}Du har ikke været med i nogen wars endnu, eller de er over {{ keep_days }} dage gamle.{% endif %}</p>
     <a class="btn btn--go" href="{{ url_for('home') }}#spil">Spil</a>
   </section>
 {% endif %}
@@ -22,11 +29,56 @@
       </h2>
       <span class="war__meta">
         {{ w.code }}{% if w.round_no > 1 %} · runde {{ w.round_no }}{% endif %}
-        · {{ w.minutes }} min{% if w.practice %} · alene{% endif %}
+        · {% if w.byt %}byt · {{ w.minutes }} min pr. tur{% else %}{{ w.minutes }} min{% endif %}{% if w.practice %} · alene{% endif %}
       </span>
+      <form class="war__forget" method="post" action="{{ url_for('forget_war', code=w.code) }}"
+            data-confirm="Slet runden {{ w.code }} fra din historik? De andre der var med, har den stadig.">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button class="btn btn--quiet btn--small" type="submit">Slet fra historik</button>
+      </form>
     </header>
 
-    {% if not w.rows %}
+    {% if w.byt %}
+      <ol class="war__tracks">
+        {% for song in w.songs %}
+          <li class="war__track war__song{% if song.mine %} is-mine{% endif %}">
+            <span class="war__place">{{ song.number }}</span>
+            <div class="war__body">
+              <p class="war__info">
+                {% if song.topic %}<span class="war__topic">“{{ song.topic }}”</span>{% endif %}
+                {% if song.genre %}<span class="war__genre">{{ song.genre }}</span>{% endif %}
+                {% if song.beat %}<span>{{ song.beat }}</span>{% endif %}
+              </p>
+              {% for part in song.parts %}
+                <div class="war__part">
+                  <p class="war__who">
+                    {% set f = part.face or {} %}
+                    <span class="avatar avatar--small{% if f.color in colors %} tint--{{ f.color }}{% endif %}{% if f.avatar %} avatar--emoji{% endif %}"
+                          aria-hidden="true">{{ f.avatar or part.by[:1] | upper }}</span>
+                    <span class="war__name">{{ part.label | capitalize }} · {{ part.by }}{% if part.mine %} · dig{% endif %}</span>
+                  </p>
+                  {% if part.missing %}
+                    <p class="war__info">Blev ikke afleveret.</p>
+                  {% elif part.removed %}
+                    <p class="war__info">Slettet.</p>
+                  {% else %}
+                    <audio class="player" preload="none" src="{{ part.url }}"
+                           data-label="{{ part.label | capitalize }} · {{ part.by }}" data-seconds="{{ part.seconds }}"></audio>
+                    {% if part.mine %}
+                      <form class="war__delete" method="post" action="{{ url_for('delete_track', code=w.code, sid=part.id) }}"
+                            data-confirm="Slet din del ({{ part.label }}) fra {{ w.code }}? Filen slettes med det samme.">
+                        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                        <button class="btn btn--quiet btn--small" type="submit">Slet din del</button>
+                      </form>
+                    {% endif %}
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+    {% elif not w.rows %}
       <p class="empty">Ingen afleverede et nummer.</p>
     {% else %}
       <ol class="war__tracks">
@@ -50,8 +102,19 @@
                   <span>{% if r.average is none %}ingen stemmer{% else %}{{ '%.1f' | format(r.average) | replace('.', ',') }} flammer · {{ r.votes }} {{ 'stemme' if r.votes == 1 else 'stemmer' }}{% endif %}</span>
                 {% endif %}
               </p>
-              <audio class="player" preload="none" src="{{ r.url }}"
-                     data-label="{{ r.who }}{% if r.genre %} · {{ r.genre }}{% endif %}" data-seconds="{{ r.seconds }}"></audio>
+              {% if r.removed %}
+                <p class="war__info">Nummeret er slettet{% if r.mine %} af {{ 'dig' if w.solo else 'jer' }}{% endif %}.</p>
+              {% else %}
+                <audio class="player" preload="none" src="{{ r.url }}"
+                       data-label="{{ r.who }}{% if r.genre %} · {{ r.genre }}{% endif %}" data-seconds="{{ r.seconds }}"></audio>
+                {% if r.mine %}
+                  <form class="war__delete" method="post" action="{{ url_for('delete_track', code=w.code, sid=r.id) }}"
+                        data-confirm="Slet {{ 'dit' if w.solo else 'jeres' }} nummer fra {{ w.code }}? Filen slettes med det samme, og det kan ikke fortrydes.">
+                    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                    <button class="btn btn--quiet btn--small" type="submit">Slet nummeret</button>
+                  </form>
+                {% endif %}
+              {% endif %}
             </div>
           </li>
         {% endfor %}
@@ -59,6 +122,14 @@
     {% endif %}
   </section>
 {% endfor %}
+
+{% if page > 1 or more %}
+  <nav class="pager" aria-label="Sider">
+    {% if page > 1 %}<a class="btn btn--quiet" href="{{ url_for('past_wars', side=page - 1) }}">‹ Nyere</a>{% endif %}
+    <span class="muted">Side {{ page }}</span>
+    {% if more %}<a class="btn btn--quiet" href="{{ url_for('past_wars', side=page + 1) }}">Ældre ›</a>{% endif %}
+  </nav>
+{% endif %}
 
 <p class="foot"><a href="{{ url_for('home') }}">Til forsiden</a></p>
 {% endblock %}

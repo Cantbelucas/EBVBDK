@@ -55,8 +55,8 @@
   }
 
   var PREF_ROWS = [
-    { key: "sound", label: "Lyd", note: "Klik, blip og fanfarer. Aldrig mens der stemmes — så hører man numrene." },
-    { key: "motion", label: "Animationer", note: "Fra: intet bevæger sig — hjulet springer direkte til genren, og teksten står der med det samme." },
+    { key: "sound", label: "Lyd", note: "Klik, blip og fanfarer. Aldrig mens der stemmes, så man kan høre numrene." },
+    { key: "motion", label: "Animationer", note: "Fra: intet bevæger sig. Hjulet springer direkte til genren, og teksten står der med det samme." },
     { key: "vibrate", label: "Vibration", note: "Når det er din tur, og når tiden er ved at løbe ud.", only: canVibrate }
   ];
 
@@ -101,6 +101,7 @@
     setPref(key, !prefs[key]);
     if (key === "sound" && prefs.sound) { sound.unlock(); sound.ok(); }
     if (key === "vibrate" && prefs.vibrate) buzz(40);
+    document.querySelectorAll('[data-pref="' + key + '"]').forEach(function (b) { b.classList.add("is-flip"); });
     var again = document.querySelector('[data-pref="' + key + '"]');
     if (again && btn.isConnected === false) again.focus();
   });
@@ -111,14 +112,18 @@
   var prefsBtn = document.getElementById("prefs-btn");
   var prefsPop = document.getElementById("prefs-pop");
   function closePrefs() {
-    if (!prefsPop || prefsPop.hidden) return;
-    prefsPop.hidden = true;
+    if (!prefsPop || prefsPop.hidden || prefsPop.classList.contains("is-closing")) return;
     prefsBtn.setAttribute("aria-expanded", "false");
+    // Panelet trækker sig tilbage mod tandhjulet, foer det skjules.
+    if (still() || calm) { prefsPop.hidden = true; return; }
+    prefsPop.classList.add("is-closing");
+    setTimeout(function () { prefsPop.hidden = true; prefsPop.classList.remove("is-closing"); }, 170);
   }
   if (prefsBtn && prefsPop) {
     prefsBtn.addEventListener("click", function () {
       var open = prefsPop.hidden;
-      prefsPop.hidden = !open;
+      if (!open) { closePrefs(); return; }
+      prefsPop.hidden = false;
       prefsBtn.setAttribute("aria-expanded", open ? "true" : "false");
       if (open) { var first = prefsPop.querySelector("button"); if (first) first.focus(); }
     });
@@ -251,7 +256,7 @@
         // Efter submit, ellers kommer knappens navn ikke med.
         setTimeout(function () {
           btn.disabled = true;
-          btn.textContent = form.dataset.busy;
+          swapText(btn, form.dataset.busy);
         }, 0);
       }
     }
@@ -398,6 +403,7 @@
       bar.setAttribute("aria-valuenow", String(Math.round(at)));
       bar.setAttribute("aria-valuetext", fmt(at) + " af " + fmt(d));
       var playing = !audio.paused && !audio.ended;
+      if (box.classList.contains("is-playing") !== playing) restart(icon, "is-swap");
       box.classList.toggle("is-playing", playing);
       btn.setAttribute("aria-label", (playing ? "Pause " : "Afspil ") + label);
       btn.setAttribute("aria-pressed", playing ? "true" : "false");
@@ -614,13 +620,136 @@
     wave(node, loop);
   }
 
+  /* ---------- Overgange ----------
+     Smaa ting der goer et skift tydeligt: tekst der skifter, et flueben der
+     tegnes, tal der taeller op, gloeder fra flammerne. Alle respekterer
+     "Animationer: fra" og reduceret bevaegelse - saa staar resultatet der
+     bare. Placering og farver saettes via CSSOM (CSP'en tillader ingen
+     style=""). */
+
+  function quiet() { return still() || calm; }
+
+  function restart(node, cls) {
+    if (!node) return;
+    node.classList.remove(cls);
+    void node.offsetWidth;                          // tving en ny animation
+    node.classList.add(cls);
+  }
+
+  // Knapteksten skifter: den nye glider op af taagen.
+  function swapText(node, text) {
+    if (!node || node.textContent === text) return;
+    node.textContent = "";
+    var span = document.createElement("span");
+    span.className = "swap";
+    span.textContent = text;
+    node.appendChild(span);
+  }
+
+  // Et flueben der tegnes - til "afleveret" og "gemt".
+  function check(cls) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "check" + (cls ? " " + cls : ""));
+    svg.setAttribute("aria-hidden", "true");
+    var ring = document.createElementNS(ns, "circle");
+    ring.setAttribute("cx", "12"); ring.setAttribute("cy", "12"); ring.setAttribute("r", "10");
+    ring.setAttribute("class", "check__ring");
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M7 12.5 l3.2 3.2 L17 8.8");
+    path.setAttribute("class", "check__mark");
+    svg.appendChild(ring);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  // Et tal der taeller op til sin vaerdi.
+  function countUp(node, to, opts) {
+    opts = opts || {};
+    var decimals = opts.decimals || 0;
+    var format = opts.format || function (v) { return v.toFixed(decimals).replace(".", ","); };
+    if (!node) return;
+    if (quiet() || !isFinite(to)) { node.textContent = format(to); return; }
+    var ms = opts.ms || 800, t0 = null;
+    node.classList.add("is-counting");
+    function step(t) {
+      if (t0 === null) t0 = t;
+      var p = Math.min(1, (t - t0) / ms);
+      var eased = 1 - Math.pow(1 - p, 3);
+      node.textContent = format(to * eased);
+      if (p < 1) requestAnimationFrame(step);
+      else { node.textContent = format(to); node.classList.remove("is-counting"); restart(node, "is-landed"); }
+    }
+    requestAnimationFrame(step);
+  }
+
+  // Gloeder der flyver op fra et sted - naar man giver flammer, og til
+  // vinderen. Ingen konfetti: det her er en by med baal i tønder.
+  function burst(anchor, amount, opts) {
+    opts = opts || {};
+    if (!anchor || quiet()) return;
+    var box = anchor.getBoundingClientRect();
+    var layer = document.createElement("div");
+    layer.className = "embers" + (opts.big ? " embers--big" : "");
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.setProperty("--x", (box.left + box.width / 2) + "px");
+    layer.style.setProperty("--y", (box.top + box.height / 2) + "px");
+    var n = Math.max(4, Math.min(60, amount || 8));
+    for (var i = 0; i < n; i++) {
+      var e = document.createElement("span");
+      e.className = "ember";
+      var angle = (opts.big ? -Math.PI : -Math.PI * 0.85) + Math.random() * (opts.big ? Math.PI : Math.PI * 0.7);
+      var dist = (opts.big ? 90 : 34) + Math.random() * (opts.big ? 160 : 46);
+      e.style.setProperty("--dx", (Math.cos(angle) * dist).toFixed(1) + "px");
+      e.style.setProperty("--dy", (Math.sin(angle) * dist - (opts.big ? 40 : 14)).toFixed(1) + "px");
+      e.style.setProperty("--s", (0.5 + Math.random() * (opts.big ? 1.1 : 0.7)).toFixed(2));
+      e.style.setProperty("--d", Math.round(Math.random() * (opts.big ? 260 : 80)) + "ms");
+      e.style.setProperty("--t", Math.round((opts.big ? 1100 : 650) + Math.random() * 500) + "ms");
+      if (Math.random() < 0.35) e.classList.add("ember--gold");
+      layer.appendChild(e);
+    }
+    document.body.appendChild(layer);
+    setTimeout(function () { layer.remove(); }, opts.big ? 2200 : 1400);
+  }
+
+  /* ---------- Beskeder fra serveren som toasts ----------
+     De glider ned fra toppen. En fejl rykker sig (ryst) og bliver staaende,
+     til man lukker den; en besked om at noget lykkedes, faar et flueben og
+     forsvinder selv efter et par sekunder. */
+  function dismiss(toast) {
+    if (!toast || toast.classList.contains("is-leaving")) return;
+    if (quiet()) { toast.remove(); return; }
+    toast.classList.add("is-leaving");
+    setTimeout(function () { toast.remove(); }, 260);
+  }
+  document.querySelectorAll(".flash .toast").forEach(function (toast, i) {
+    var error = toast.classList.contains("toast--error");
+    if (!error) toast.insertBefore(check("check--small"), toast.firstChild);
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast__close";
+    close.setAttribute("aria-label", "Luk beskeden");
+    close.textContent = "×";
+    close.addEventListener("click", function () { dismiss(toast); });
+    toast.appendChild(close);
+    if (!error) setTimeout(function () { dismiss(toast); }, 6000 + i * 600);
+    if (error) buzz([40, 40, 40]);
+  });
+
   window.SW = { say: say, type: type, wave: wave, waveText: waveText, sound: sound, buzz: buzz,
                 still: still, prefs: function () { return prefs; }, setPref: setPref,
-                player: player,
+                player: player, swapText: swapText, check: check, countUp: countUp, burst: burst,
+                restart: restart,
                 onPrefs: function (fn) { prefListeners.push(fn); } };
 
   document.querySelectorAll("[data-wave]").forEach(function (node) {
     wave(node, node.dataset.wave === "loop");
+  });
+
+  // Tal paa siden (kontoen): de taeller op, naar siden kommer frem.
+  document.querySelectorAll("[data-count]").forEach(function (node) {
+    countUp(node, parseFloat(node.dataset.count) || 0, { ms: 900 });
   });
 
   document.querySelectorAll("[data-type]").forEach(function (node) {

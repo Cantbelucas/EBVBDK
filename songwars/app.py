@@ -4,11 +4,14 @@ Songwars.
 
 Spillere joiner en lobby med en kode, drejer genrehjulet paa skift - alle
 faar hver sin genre og et beat i den - laver et nummer ovenpaa i deres eget
-program, afleverer det, og alle stemmer 1-5 flammer. Ingen konti: man er et
-kaldenavn i en signeret cookie.
+program, afleverer det, og alle stemmer 1-5 flammer. Man er et kaldenavn i
+en signeret cookie - og kan have en konto, saa ens runder foelger med paa
+alle ens enheder og gemmes for altid (accounts.py).
 
     python app.py              udviklingsserver paa :8092
     python app.py ryd          slet udloebne lobbyer og gamle afleveringer nu
+    python app.py adgangskode <brugernavn>
+                               ny adgangskode til en konto (glemt adgangskode)
 
 I drift koeres den med gunicorn bag nginx. Se README.md og DEPLOY.md.
 
@@ -18,6 +21,8 @@ Koden er delt saadan:
     database.py   skema, forbindelse, rate limiting
     game.py       spillets regler: faser, hjulet, point, /state
     admin.py      admin-siden og beats fra YouTube
+    accounts.py   konti: opret, log ind, log ud, slet
+    daily.py      dagens udfordring
     app.py        Flask-appen, sikkerhed, oprydning og spillernes ruter
 """
 
@@ -41,20 +46,22 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import audio
 from core import (
-    AVATARS, BEATS, COLOR_NAMES, COLORS, CLEANUP_EVERY, CODE_LEN, CODE_RE,
+    ACCOUNT_KEEP_SECONDS, AVATARS, BEATS, COLOR_NAMES, COLORS, CLEANUP_EVERY, CODE_LEN, CODE_RE,
     COOKIE_SECURE, CSP, GRACE_SECONDS, HEX_RE, KEEP_SECONDS, MAX_BEAT,
-    MAX_PLAYERS, MAX_UPLOAD, MINUTES_RANGE, NAME_MAX, POLL_TOUCH_SECONDS,
-    ROOT, SECRET_KEY, SUBS, TEAM_RANGE, TMP, check_config,
+    MAX_PLAYERS, MAX_UPLOAD, MINUTES_RANGE, MODES, NAME_MAX, POLL_TOUCH_SECONDS,
+    ROOT, SECRET_KEY, SESSION_SECONDS, SUBS, TEAM_RANGE, TMP, check_config,
     clean_text, client_ip, clock, fail, json_error, now, read_avatar,
     remove_file, save_upload, too_many, wants_json,
 )
 from database import connect, db, init_db, limited
 from game import (
     VIEWER, advance, begin_round, closes_at, genres_with_beats, listen_step,
-    new_code, open_voting, phase_of, skips_needed, spin, start_problem,
+    close_turn, new_code, phase_of, skips_needed, spin, start_problem,
     state_for, team_genre, team_on_turn, war_summary,
 )
 from admin import bp as admin_bp, is_admin
+from accounts import bp as accounts_bp, current_user, profile_for_page
+from daily import bp as daily_bp
 
 app = Flask(__name__)
 logging.getLogger("songwars").addHandler(default_handler)
@@ -67,11 +74,13 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=COOKIE_SECURE,
-    PERMANENT_SESSION_LIFETIME=KEEP_SECONDS,
+    PERMANENT_SESSION_LIFETIME=SESSION_SECONDS,
 )
 
 
 app.register_blueprint(admin_bp)
+app.register_blueprint(accounts_bp)
+app.register_blueprint(daily_bp)
 
 
 @app.teardown_appcontext
@@ -104,7 +113,7 @@ def csrf_token():
 @app.context_processor
 def inject():
     return {"asset": asset, "csrf_token": csrf_token, "clock": clock,
-            "is_admin": is_admin()}
+            "is_admin": is_admin(), "user": current_user()}
 
 
 @app.before_request
@@ -136,14 +145,25 @@ def headers(resp):
 
 def cleanup(conn):
     """Lobbyer lukker efter LOBBY_SECONDS (det sker i advance). Efter
-    KEEP_SECONDS slettes alt: lobbyen, spillerne, stemmerne og filerne."""
+    KEEP_SECONDS slettes alt: lobbyen, spillerne, stemmerne og filerne.
+
+    Undtagen en faerdig runde, hvor mindst en spiller med konto stadig har
+    den i sin historik: den gemmes i ACCOUNT_KEEP_SECONDS (0 = for altid).
+    Sletter den sidste med konto runden fra sin historik, foelger den den
+    almindelige regel igen."""
     t = now()
-    old = conn.execute("SELECT id FROM lobbies WHERE created_at < ?",
+    kept = ("l.status = 'done' AND EXISTS (SELECT 1 FROM players p WHERE p.lobby_id = l.id"
+            " AND p.user_id IS NOT NULL AND p.forgotten = 0)")
+    if ACCOUNT_KEEP_SECONDS:
+        kept += " AND l.created_at >= {0!r}".format(float(t - ACCOUNT_KEEP_SECONDS))
+    old = conn.execute("SELECT l.id FROM lobbies l WHERE l.created_at < ? AND NOT ({0})".format(kept),
                        (t - KEEP_SECONDS,)).fetchall()
     removed_files = 0
     for row in old:
-        files = conn.execute("SELECT file FROM submissions WHERE lobby_id = ?",
+        files = conn.execute("SELECT file FROM submissions WHERE lobby_id = ? AND file != ''",
                              (row["id"],)).fetchall()
+        # En nyere runde i samme serie, der gemmes, peger ikke laengere paa den.
+        conn.execute("UPDATE lobbies SET parent_id = NULL WHERE parent_id = ?", (row["id"],))
         conn.execute("DELETE FROM lobbies WHERE id = ?", (row["id"],))
         conn.commit()
         for f in files:
@@ -207,16 +227,27 @@ def lobby_or_404(code):
 
 
 def me_in(lobby, depth=0):
-    """Spilleren i den her lobby, ifoelge den signerede cookie."""
+    """Spilleren i den her lobby, ifoelge den signerede cookie - eller
+    kontoen, saa man er den samme paa telefonen og computeren. En runde man
+    har slettet fra sin historik (forgotten), er man ikke laengere med i."""
     pid = session.get("p", {}).get(lobby["code"])
-    if pid is None:
+    row = None
+    if pid is not None:
+        row = db().execute("SELECT * FROM players WHERE id = ? AND lobby_id = ? AND forgotten = 0",
+                           (pid, lobby["id"])).fetchone()
+        if row is None:                               # smidt ud, eller slettet
+            mine = dict(session.get("p", {}))
+            mine.pop(lobby["code"], None)
+            session["p"] = mine
+    if row is None:
+        user = current_user()
+        if user is not None:
+            row = db().execute("SELECT * FROM players WHERE lobby_id = ? AND user_id = ? AND forgotten = 0",
+                               (lobby["id"], user["id"])).fetchone()
+            if row is not None:
+                remember(lobby["code"], row["id"])
+    if row is None:
         return carried_over(lobby, depth)
-    row = db().execute("SELECT * FROM players WHERE id = ? AND lobby_id = ?",
-                       (pid, lobby["id"])).fetchone()
-    if row is None:                                   # smidt ud, eller slettet
-        mine = dict(session.get("p", {}))
-        mine.pop(lobby["code"], None)
-        session["p"] = mine
     return row
 
 
@@ -238,6 +269,11 @@ def carried_over(lobby, depth):
 
 
 REMEMBER_LOBBIES = 40
+
+
+def my_user_id():
+    user = current_user()
+    return user["id"] if user is not None else None
 
 
 def screen_in(lobby, depth=0):
@@ -303,6 +339,7 @@ def remember(code, player_id):
 @app.get("/")
 def home():
     return render_template("home.html", genres=genres_with_beats(db()),
+                           account=profile_for_page(),
                            code=norm_code(request.args.get("kode")),
                            minutes_range=MINUTES_RANGE, team_range=TEAM_RANGE,
                            name_max=NAME_MAX, code_len=CODE_LEN,
@@ -320,7 +357,10 @@ def read_settings(form):
     if not TEAM_RANGE[0] <= team_size <= TEAM_RANGE[1]:
         return None, "Holdstørrelsen skal være mellem {0} og {1}.".format(*TEAM_RANGE)
     # Genren vaelges ikke laengere: hjulet giver hvert hold sin egen.
-    return {"minutes": minutes, "team_size": team_size}, None
+    mode = form.get("mode", "war")
+    if mode not in MODES:
+        mode = "war"
+    return {"minutes": minutes, "team_size": team_size, "mode": mode}, None
 
 
 @app.post("/ny")
@@ -339,12 +379,12 @@ def create_lobby():
     t = now()
     code = new_code(conn)
     cur = conn.execute(
-        "INSERT INTO lobbies (code, minutes, team_size, created_at) VALUES (?,?,?,?)",
-        (code, settings["minutes"], settings["team_size"], t))
+        "INSERT INTO lobbies (code, minutes, team_size, mode, created_at) VALUES (?,?,?,?,?)",
+        (code, settings["minutes"], settings["team_size"], settings["mode"], t))
     lid = cur.lastrowid
     pid = conn.execute(
-        "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color) VALUES (?,?,?,?,?,?)",
-        (lid, name, t, t, avatar, color)).lastrowid
+        "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color, user_id)"
+        " VALUES (?,?,?,?,?,?,?)", (lid, name, t, t, avatar, color, my_user_id())).lastrowid
     conn.execute("UPDATE lobbies SET owner_id = ? WHERE id = ?", (pid, lid))
     conn.commit()
     remember(code, pid)
@@ -353,23 +393,104 @@ def create_lobby():
 
 @app.get("/tidligere")
 def past_wars():
-    """De runder man selv har vaeret med i - fra den her browser - med alle
-    numrene. Kun ens egne: et resultat kan kun ses af dem der var med, og
-    numrene slettes efter KEEP_SECONDS."""
+    """De runder man selv har vaeret med i, med alle numrene. Uden konto:
+    dem den her browser husker, og de slettes efter KEEP_SECONDS. Med
+    konto: alle kontoens runder, fra alle enheder, og de gemmes til man selv
+    sletter dem. Kun ens egne: et resultat kan kun ses af dem der var med."""
     conn = db()
-    wars = []
-    for code in list(session.get("p", {})):
+    user = current_user()
+    codes = list(session.get("p", {}))
+    if user is not None:
+        codes += [r["code"] for r in conn.execute(
+            "SELECT l.code FROM lobbies l JOIN players p ON p.lobby_id = l.id"
+            " WHERE p.user_id = ? AND p.forgotten = 0 AND l.status IN ('done', 'voting', 'running', 'spinning')",
+            (user["id"],))]
+    lobbies = {}
+    for code in dict.fromkeys(codes):
         row = conn.execute("SELECT * FROM lobbies WHERE code = ?", (code,)).fetchone()
-        if row is None:
-            continue
+        if row is not None:
+            lobbies[code] = row
+    ordered = sorted(lobbies.values(), key=lambda l: l["started_at"] or l["created_at"], reverse=True)
+    try:
+        page = max(1, int(request.args.get("side", "1")))
+    except ValueError:
+        page = 1
+    wars, skipped, more = [], 0, False
+    for row in ordered:
         lobby = advance(row)
-        me = me_in(lobby)
-        if me is None or lobby["status"] != "done":
+        if lobby["status"] != "done":
             continue
+        me = me_in(lobby)
+        if me is None:
+            continue
+        if skipped < (page - 1) * WARS_PER_PAGE:
+            skipped += 1
+            continue
+        if len(wars) == WARS_PER_PAGE:
+            more = True
+            break
         wars.append(war_summary(conn, lobby, me))
-    wars.sort(key=lambda w: w["at"], reverse=True)
     return render_template("wars.html", wars=wars, keep_days=KEEP_SECONDS // 86400,
-                           colors=COLORS)
+                           colors=COLORS, page=page, more=more,
+                           forever=not ACCOUNT_KEEP_SECONDS,
+                           account_days=ACCOUNT_KEEP_SECONDS // 86400)
+
+
+WARS_PER_PAGE = 15
+
+
+@app.post("/tidligere/<code>/slet")
+def forget_war(code):
+    """Slet en runde fra sin egen historik. De andre der var med, har den
+    stadig. Har ingen med konto den laengere, slettes den efter den
+    almindelige regel (KEEP_SECONDS) - er den aeldre, ved naeste oprydning."""
+    lobby = lobby_or_404(code)
+    me = member_or_403(lobby)
+    back = url_for("past_wars")
+    if lobby["status"] not in ("done", "closed"):
+        return fail(409, "Runden er ikke slut endnu.", back)
+    conn = db()
+    user = current_user()
+    ids = [me["id"]]
+    if user is not None:
+        ids += [r["id"] for r in conn.execute(
+            "SELECT id FROM players WHERE lobby_id = ? AND user_id = ?", (lobby["id"], user["id"]))]
+    conn.executemany("UPDATE players SET forgotten = 1 WHERE id = ?", [(i,) for i in ids])
+    conn.commit()
+    mine = dict(session.get("p", {}))
+    mine.pop(lobby["code"], None)
+    session["p"] = mine
+    flash("Runden {0} er slettet fra din historik.".format(lobby["code"]))
+    return redirect(back)
+
+
+@app.post("/tidligere/<code>/spor/<sid>/slet")
+def delete_track(code, sid):
+    """Holdet sletter sit eget nummer fra en faerdig runde. Filen slettes med
+    det samme. Placeringen og flammerne bliver staaende i resultatet - de
+    andre har jo stemt."""
+    lobby = lobby_or_404(code)
+    me = member_or_403(lobby)
+    back = url_for("past_wars")
+    if not HEX_RE.fullmatch(sid):
+        abort(404)
+    if lobby["status"] != "done":
+        return fail(409, "Man kan først slette sit nummer, når runden er slut.", back)
+    conn = db()
+    sub = conn.execute("SELECT * FROM submissions WHERE id = ? AND lobby_id = ?",
+                       (sid, lobby["id"])).fetchone()
+    if sub is None:
+        abort(404)
+    maker = conn.execute("SELECT maker FROM teams WHERE id = ?", (sub["team_id"],)).fetchone()
+    if not (sub["team_id"] == me["team_id"] or sub["player_id"] == me["id"]
+            or (maker and maker["maker"] == me["id"])):
+        return fail(403, "Du kan kun slette dit eget nummer.", back)
+    if sub["file"]:
+        conn.execute("UPDATE submissions SET file = '', removed_at = ? WHERE id = ?", (now(), sid))
+        conn.commit()
+        remove_file(SUBS / sub["file"])
+    flash("Nummeret er slettet.")
+    return redirect(back)
 
 
 @app.post("/alene")
@@ -390,11 +511,11 @@ def play_alone():
     t = now()
     code = new_code(conn)
     lid = conn.execute(
-        "INSERT INTO lobbies (code, minutes, team_size, created_at) VALUES (?,?,?,?)",
-        (code, settings["minutes"], 1, t)).lastrowid
+        "INSERT INTO lobbies (code, minutes, team_size, mode, created_at) VALUES (?,?,?,?,?)",
+        (code, settings["minutes"], 1, settings["mode"], t)).lastrowid
     pid = conn.execute(
-        "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color) VALUES (?,?,?,?,?,?)",
-        (lid, name, t, t, avatar, color)).lastrowid
+        "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color, user_id)"
+        " VALUES (?,?,?,?,?,?,?)", (lid, name, t, t, avatar, color, my_user_id())).lastrowid
     conn.execute("UPDATE lobbies SET owner_id = ? WHERE id = ?", (pid, lid))
     conn.commit()
     remember(code, pid)
@@ -417,7 +538,7 @@ def join():
     if limited("join", client_ip()):
         return too_many()
     if not code:
-        return fail(400, "Koden er {0} tegn — bogstaver og tal.".format(CODE_LEN), back)
+        return fail(400, "Koden er {0} tegn: bogstaver og tal.".format(CODE_LEN), back)
 
     conn = db()
     row = conn.execute("SELECT * FROM lobbies WHERE code = ?", (code,)).fetchone()
@@ -441,8 +562,8 @@ def join():
     avatar, color = read_avatar(request.form)
     try:
         pid = conn.execute(
-            "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color) VALUES (?,?,?,?,?,?)",
-            (lobby["id"], name, t, t, avatar, color)).lastrowid
+            "INSERT INTO players (lobby_id, name, joined_at, seen_at, avatar, color, user_id)"
+            " VALUES (?,?,?,?,?,?,?)", (lobby["id"], name, t, t, avatar, color, my_user_id())).lastrowid
         conn.commit()
     except sqlite3.IntegrityError:
         return fail(409, "Navnet {0} er taget i den lobby. Vælg et andet.".format(name), back)
@@ -460,7 +581,7 @@ def attach_screen():
     if limited("join", client_ip()):
         return too_many()
     if not code:
-        return fail(400, "Koden er {0} tegn — bogstaver og tal.".format(CODE_LEN), back)
+        return fail(400, "Koden er {0} tegn: bogstaver og tal.".format(CODE_LEN), back)
     row = db().execute("SELECT * FROM lobbies WHERE code = ?", (code,)).fetchone()
     if row is None:
         return fail(404, "Der er ingen lobby med koden {0}.".format(code), back)
@@ -547,12 +668,12 @@ def lobby_settings(code):
     owner_or_403(lobby)
     back = url_for("lobby_page", code=lobby["code"])
     if lobby["status"] != "lobby":
-        return fail(409, "Runden er startet — indstillingerne er låst.", back)
+        return fail(409, "Runden er startet, så indstillingerne er låst.", back)
     settings, error = read_settings(request.form)
     if error:
         return fail(400, error, back)
-    db().execute("UPDATE lobbies SET minutes = ?, team_size = ? WHERE id = ?",
-                 (settings["minutes"], settings["team_size"], lobby["id"]))
+    db().execute("UPDATE lobbies SET minutes = ?, team_size = ?, mode = ? WHERE id = ?",
+                 (settings["minutes"], settings["team_size"], settings["mode"], lobby["id"]))
     db().commit()
     return redirect(back)
 
@@ -667,17 +788,19 @@ def next_round(code):
     t = now()
     new = new_code(conn)
     lid = conn.execute(
-        "INSERT INTO lobbies (code, minutes, team_size, created_at, parent_id, round_no)"
-        " VALUES (?,?,?,?,?,?)",
-        (new, lobby["minutes"], lobby["team_size"], t, lobby["id"], (lobby["round_no"] or 1) + 1)).lastrowid
+        "INSERT INTO lobbies (code, minutes, team_size, mode, created_at, parent_id, round_no)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (new, lobby["minutes"], lobby["team_size"], lobby["mode"], t, lobby["id"],
+         (lobby["round_no"] or 1) + 1)).lastrowid
     owner = None
     players = conn.execute("SELECT * FROM players WHERE lobby_id = ? ORDER BY joined_at",
                            (lobby["id"],)).fetchall()
     for i, pl in enumerate(players):
         pid = conn.execute(
-            "INSERT INTO players (lobby_id, name, joined_at, seen_at, from_id, avatar, color)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (lid, pl["name"], t + i / 1000, pl["seen_at"], pl["id"], pl["avatar"], pl["color"])).lastrowid
+            "INSERT INTO players (lobby_id, name, joined_at, seen_at, from_id, avatar, color, user_id)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (lid, pl["name"], t + i / 1000, pl["seen_at"], pl["id"], pl["avatar"], pl["color"],
+             pl["user_id"])).lastrowid
         if pl["id"] == me["id"]:
             owner = pid
     conn.execute("UPDATE lobbies SET owner_id = ? WHERE id = ?", (owner, lid))
@@ -712,12 +835,12 @@ def finish_phase(code):
                          " WHERE id = ?", (t, t, lobby["id"]))
         elif phase == "make":
             conn.execute("UPDATE lobbies SET deadline = ? WHERE id = ?", (t, lobby["id"]))
-        open_voting(conn, lobby["id"], t)
+        close_turn(conn, lobby["id"], t)
     elif phase in ("reveal", "make"):
         conn.execute("UPDATE lobbies SET make_at = MIN(make_at, ?), deadline = ?"
                      " WHERE id = ? AND status = 'running'", (t, t, lobby["id"]))
     elif phase == "extra":
-        open_voting(conn, lobby["id"], t)
+        close_turn(conn, lobby["id"], t)
     elif phase == "vote":
         conn.execute("UPDATE lobbies SET status = 'done', done_at = ? WHERE id = ? AND status = 'voting'",
                      (t, lobby["id"]))
@@ -810,6 +933,15 @@ def submit(code):
     return redirect(back)
 
 
+def handed_to_me(lobby, sub, me):
+    """Byt, tur 2: del 1 af den sang, man har faaet."""
+    if lobby["mode"] != "byt" or lobby["turn"] != 2 or me["team_id"] is None:
+        return False
+    mine = db().execute("SELECT number FROM teams WHERE id = ?", (me["team_id"],)).fetchone()
+    theirs = db().execute("SELECT number, turn FROM teams WHERE id = ?", (sub["team_id"],)).fetchone()
+    return bool(mine and theirs and theirs["turn"] == 1 and theirs["number"] == mine["number"])
+
+
 @app.get("/l/<code>/spor/<sid>")
 def track_file(code, sid):
     """Afspilning. Under afstemningen er der intet i svaret der siger hvem
@@ -822,16 +954,17 @@ def track_file(code, sid):
         abort(404)
     sub = db().execute("SELECT * FROM submissions WHERE id = ? AND lobby_id = ?",
                        (sid, lobby["id"])).fetchone()
-    if sub is None:
+    if sub is None or not sub["file"]:                # slettet af holdet
         abort(404)
     status = lobby["status"]
-    own = sub["team_id"] == me["team_id"]
+    own = sub["team_id"] == me["team_id"] or (status == "running" and handed_to_me(lobby, sub, me))
     if not (status in ("voting", "done") or (status == "running" and own)):
         abort(403)
     # Neutralt navn: send_file ville ellers saette filnavnet paa disken i
     # Content-Disposition. Det er tilfaeldigt, men intet er bedre end noget.
     return send_file(SUBS / sub["file"], conditional=True,
                      mimetype="audio/mpeg" if sub["kind"] == "mp3" else "audio/wav",
+                     as_attachment=request.args.get("hent") == "1",
                      download_name="nummer." + sub["kind"])
 
 
@@ -917,7 +1050,7 @@ def forbidden(_e):
     if wants_json() or request.path.endswith("/state"):
         return json_error(403, "Det har du ikke adgang til.")
     return render_template("error.html", title="Ingen adgang",
-                           message="Det kan kun lobbyens ejer — eller dem der er med."), 403
+                           message="Det kan kun lobbyens ejer eller dem, der er med."), 403
 
 
 @app.errorhandler(404)
@@ -925,12 +1058,35 @@ def not_found(_e):
     if wants_json():
         return json_error(404, "Findes ikke.")
     return render_template("error.html", title="Findes ikke",
-                           message="Lobbyen eller siden findes ikke — måske er den udløbet."), 404
+                           message="Lobbyen eller siden findes ikke. Måske er den udløbet."), 404
 
 
 def setup():
     check_config()
     init_db()
+
+
+def reset_password(name):
+    """Glemt adgangskode: admin saetter en ny paa serveren. Alle enheder
+    logges ud. Der er ingen e-mail at sende et link til."""
+    import getpass
+    from werkzeug.security import generate_password_hash
+    from accounts import check_password
+    conn = connect()
+    row = conn.execute("SELECT id, name FROM users WHERE name = ?", (name,)).fetchone()
+    if row is None:
+        sys.exit("Der er ingen konto ved navn {0}.".format(name))
+    pw = getpass.getpass("Ny adgangskode til {0}: ".format(row["name"]))
+    problem = check_password(pw)
+    if problem:
+        sys.exit(problem)
+    if pw != getpass.getpass("Igen: "):
+        sys.exit("De to adgangskoder er ikke ens.")
+    conn.execute("UPDATE users SET pw_hash = ?, gen = gen + 1 WHERE id = ?",
+                 (generate_password_hash(pw), row["id"]))
+    conn.commit()
+    conn.close()
+    print("Adgangskoden til {0} er skiftet.".format(row["name"]))
 
 
 if __name__ == "__main__":
@@ -941,6 +1097,8 @@ if __name__ == "__main__":
         lobbies, files = cleanup(conn)
         conn.close()
         print("Slettet: {0} lobbyer, {1} filer.".format(lobbies, files))
+    elif args[:1] == ["adgangskode"] and len(args) == 2:
+        reset_password(args[1])
     else:
         app.config["SESSION_COOKIE_SECURE"] = False   # udviklingsserveren er http
         app.run(host="127.0.0.1", port=8092, debug="--debug" in args)

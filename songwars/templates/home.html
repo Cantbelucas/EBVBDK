@@ -16,7 +16,8 @@
    ?kode= - eller en fejl fra en formular - aabner "Spil" med det samme.
    Uden JavaScript er menuen skjult, og "Spil" staar fremme. #}
 {% set flashed = get_flashed_messages() %}
-<div class="home-start" id="start" data-open="{{ 'spil' if code or flashed else '' }}">
+<div class="home-start" id="start" data-open="{{ 'spil' if code or flashed else '' }}"
+     {% if account %}data-account="{{ account | tojson | forceescape }}" data-profile-url="{{ url_for('konto.profile') }}"{% endif %}>
 
   <nav class="menu" id="menu" aria-label="Menu" hidden>
     <ul class="menu__list">
@@ -28,9 +29,17 @@
         <span class="menu__label">Tilpas</span>
         <span class="menu__hint">Kaldenavn, avatar og farve</span>
       </a></li>
+      <li><a class="menu__item" href="{{ url_for('dagens.page') }}">
+        <span class="menu__label">Dagens udfordring</span>
+        <span class="menu__hint">Samme beat og emne for alle i dag</span>
+      </a></li>
       <li><a class="menu__item" href="{{ url_for('past_wars') }}">
         <span class="menu__label">Tidligere wars</span>
         <span class="menu__hint">Dine runder og alle numrene</span>
+      </a></li>
+      <li><a class="menu__item" href="{{ url_for('konto.account') }}">
+        <span class="menu__label">Konto</span>
+        <span class="menu__hint">{% if account %}Logget ind som {{ account.user }}{% else %}Gem dine wars på alle dine enheder{% endif %}</span>
       </a></li>
       <li><a class="menu__item" href="#indstillinger">
         <span class="menu__label">Indstillinger</span>
@@ -38,7 +47,6 @@
       </a></li>
     </ul>
     <p class="menu__me" id="menu-me" hidden></p>
-    <p class="menu__keys" aria-hidden="true">↑ ↓ vælg · Enter åbn · Esc tilbage</p>
   </nav>
 
   {# ---------- Spil ---------- #}
@@ -75,6 +83,8 @@
         <input type="hidden" name="color" value="">
         <h2 class="card__title">Opret en lobby</h2>
 
+        {% with name="mode" %}{% include "_mode.html" %}{% endwith %}
+
         <label class="field">
           <span class="field__label">Kaldenavn</span>
           <input class="input" name="name" required maxlength="{{ name_max }}"
@@ -110,6 +120,7 @@
       <input type="hidden" name="color" value="">
       <div class="solo-door__text">
         <h2 class="card__title">Spil alene</h2>
+        {% with name="mode", compact=True %}{% include "_mode.html" %}{% endwith %}
       </div>
       <label class="field">
         <span class="field__label">Kaldenavn</span>
@@ -179,7 +190,7 @@
       </div>
     </fieldset>
 
-    <p class="note">Gemmes i den her browser og bruges, når du kommer med i en lobby. Avataren følger med i nye runder.</p>
+    <p class="note">{% if account %}Gemmes på kontoen {{ account.user }}, så den er ens på alle dine enheder.{% else %}Gemmes i den her browser{% endif %} og bruges, når du kommer med i en lobby. Avataren følger med i nye runder.</p>
   </section>
 
   {# ---------- Indstillinger ---------- #}

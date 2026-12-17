@@ -1,0 +1,22 @@
+{# Valget mellem en almindelig war og byt. Bruges paa forsiden og i
+   lobbyens indstillinger. `current` er den valgte (standard: war). #}
+{% set current = current or "war" %}
+<fieldset class="field modes{% if compact %} modes--compact{% endif %}">
+  <legend class="field__label">Tilstand</legend>
+  <div class="modes__row">
+    <label class="mode">
+      <input type="radio" name="{{ name }}" value="war"{% if current == "war" %} checked{% endif %}>
+      <span class="mode__box">
+        <span class="mode__name">War</span>
+        {% if not compact %}<span class="mode__hint">Hver sin genre, lav et nummer, stem</span>{% endif %}
+      </span>
+    </label>
+    <label class="mode">
+      <input type="radio" name="{{ name }}" value="byt"{% if current == "byt" %} checked{% endif %}>
+      <span class="mode__box">
+        <span class="mode__name">Byt</span>
+        {% if not compact %}<span class="mode__hint">Lav hooket eller verset, byt, lav resten</span>{% endif %}
+      </span>
+    </label>
+  </div>
+</fieldset>

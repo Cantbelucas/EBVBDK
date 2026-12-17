@@ -148,13 +148,13 @@ for EBVB).
 3. Med holdstørrelse 1 kan to spillere starte en runde.
 
 Ser siden ud uden styling, mangler `style-src` i CSP'en (punkt 6). Står
-den i en anden skrift end Inter, mangler `font-src`. Kan
+den i en anden skrift end Chakra Petch, mangler `font-src`. Kan
 man ikke logge ind og ryger tilbage til forsiden hver gang, kører siden
 over http et sted — cookien er `Secure`.
 
 ## Opdatering: selvhostede fonte
 
-Skrifterne — Poppins til titlerne og Inter til teksten — ligger i
+Skrifterne (Poppins til titlerne og Chakra Petch til teksten) ligger i
 `static/fonts/` og kræver `font-src 'self'` i CSP'en. Appen sender den
 selv, og den står i `nginx.songwars.conf.example`. **Den kørende `songwars.conf` på serveren har den ikke**, hvis
 den blev kopieret før — ret linjen så den svarer til
@@ -175,6 +175,12 @@ systemets skrift i stedet for Poppins, og så forsvinder meget af
 udseendet.
 
 ## Deploy af opdateringer
+
+**Konti, Byt og Dagens udfordring (december 2026):** imaget skal bygges
+igen, fordi der er nye filer (`accounts.py`, `daily.py`) og en ny pakke
+(`tzdata`, til dansk midnat). Databasen opgraderes af sig selv ved start;
+intet går tabt. Nginx skal ikke ændres. `SONGWARS_ACCOUNT_KEEP_DAYS` kan
+sættes i `.env`, men standarden (for altid) er fin.
 
 Kør testene først — de tager et halvt minut og kræver ikke Docker:
 

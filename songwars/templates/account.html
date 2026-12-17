@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Konto · Songwars{% endblock %}
+{% block mainclass %}wrap{% endblock %}
+
+{% block body %}
+<h1 class="page-title" data-wave>Konto</h1>
+
+{% if not user %}
+  <p class="muted wars__intro">Valgfrit. Med en konto følger dine wars med på alle dine enheder: computer, laptop
+    og telefon. De gemmes, indtil du selv sletter dem. Uden konto husker kun den her browser dem, i 7 dage.</p>
+
+  <div class="doors account-doors">
+    <form class="card door" method="post" action="{{ url_for('konto.login') }}" data-busy="Logger ind …">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <h2 class="card__title">Log ind</h2>
+      <label class="field">
+        <span class="field__label">Brugernavn</span>
+        <input class="input" name="username" required maxlength="20" autocomplete="username"
+               autocapitalize="none" spellcheck="false">
+      </label>
+      <label class="field">
+        <span class="field__label">Adgangskode</span>
+        <input class="input" type="password" name="password" required autocomplete="current-password">
+      </label>
+      <button class="btn btn--go door__go" type="submit">Log ind</button>
+    </form>
+
+    <form class="card door" method="post" action="{{ url_for('konto.signup') }}" data-busy="Opretter …">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <h2 class="card__title">Opret konto</h2>
+      <label class="field">
+        <span class="field__label">Brugernavn</span>
+        <input class="input" name="username" required minlength="3" maxlength="20"
+               pattern="[\w.\-]{3,20}" autocomplete="username" autocapitalize="none" spellcheck="false"
+               title="3–20 tegn: bogstaver, tal, punktum, - og _">
+      </label>
+      <label class="field">
+        <span class="field__label">Adgangskode</span>
+        <input class="input" type="password" name="password" required minlength="{{ pw_min }}"
+               autocomplete="new-password">
+      </label>
+      <label class="field">
+        <span class="field__label">Adgangskode igen</span>
+        <input class="input" type="password" name="password2" required minlength="{{ pw_min }}"
+               autocomplete="new-password">
+      </label>
+      <p class="note">Mindst {{ pw_min }} tegn. Der er ingen e-mail, så skriv den ned. Glemmer du den,
+        kan admin sætte en ny.</p>
+      <button class="btn door__go" type="submit">Opret konto</button>
+    </form>
+  </div>
+  <p class="note account-note">Runderne fra den her browser kommer med på kontoen, når du logger ind.</p>
+
+{% else %}
+  <section class="card account" aria-labelledby="acc-title">
+    <h2 class="card__title" id="acc-title">
+      <span class="avatar avatar--small{% if user.color in colors %} tint--{{ user.color }}{% endif %}{% if user.avatar %} avatar--emoji{% endif %}"
+            aria-hidden="true">{{ user.avatar or user.name[:1] | upper }}</span>
+      {{ user.name }}
+    </h2>
+    <dl class="account__stats">
+      <div><dt class="field__label">Wars</dt><dd class="account__num" data-count="{{ stats.wars }}">{{ stats.wars }}</dd></div>
+      <div><dt class="field__label">Numre</dt><dd class="account__num" data-count="{{ stats.tracks }}">{{ stats.tracks }}</dd></div>
+    </dl>
+    <p class="note">Dine wars gemmes, indtil du selv sletter dem under
+      <a href="{{ url_for('past_wars') }}">Tidligere wars</a>. Kaldenavn, avatar og farve fra
+      <a href="{{ url_for('home') }}#tilpas">Tilpas</a> følger kontoen.</p>
+    <div class="account__row">
+      <a class="btn btn--go" href="{{ url_for('past_wars') }}">Tidligere wars</a>
+      <form method="post" action="{{ url_for('konto.logout') }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button class="btn btn--quiet" type="submit">Log ud</button>
+      </form>
+    </div>
+  </section>
+
+  <details class="card account__more">
+    <summary class="card__title">Skift adgangskode</summary>
+    <form method="post" action="{{ url_for('konto.change_password') }}" data-busy="Gemmer …">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label class="field">
+        <span class="field__label">Nuværende adgangskode</span>
+        <input class="input" type="password" name="old" required autocomplete="current-password">
+      </label>
+      <div class="pair">
+        <label class="field">
+          <span class="field__label">Ny adgangskode</span>
+          <input class="input" type="password" name="password" required minlength="{{ pw_min }}" autocomplete="new-password">
+        </label>
+        <label class="field">
+          <span class="field__label">Igen</span>
+          <input class="input" type="password" name="password2" required minlength="{{ pw_min }}" autocomplete="new-password">
+        </label>
+      </div>
+      <p class="note">Alle andre enheder bliver logget ud.</p>
+      <button class="btn" type="submit">Skift adgangskode</button>
+    </form>
+  </details>
+
+  <details class="card account__more">
+    <summary class="card__title">Log ud alle steder</summary>
+    <p class="note">Til hvis du har været logget ind på en andens computer eller telefon.</p>
+    <form method="post" action="{{ url_for('konto.logout_everywhere') }}" data-confirm="Log ud på alle enheder?">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="btn" type="submit">Log ud alle steder</button>
+    </form>
+  </details>
+
+  <details class="card account__more account__danger">
+    <summary class="card__title">Slet konto</summary>
+    <p class="note">Kontoen slettes, og dine numre i dagens udfordring med den. Dine wars bliver ikke slettet med
+      det samme, men følger den almindelige regel: de forsvinder efter 7 dage, medmindre en anden med konto var med.
+      Vil du have dine numre væk nu, så slet dem under Tidligere wars først.</p>
+    <form method="post" action="{{ url_for('konto.delete_account') }}" data-confirm="Slet kontoen {{ user.name }}? Det kan ikke fortrydes.">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label class="field">
+        <span class="field__label">Adgangskode</span>
+        <input class="input" type="password" name="password" required autocomplete="current-password">
+      </label>
+      <button class="btn btn--danger" type="submit">Slet konto</button>
+    </form>
+  </details>
+{% endif %}
+
+<p class="foot"><a href="{{ url_for('home') }}">Til forsiden</a></p>
+{% endblock %}

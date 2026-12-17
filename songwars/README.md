@@ -5,11 +5,29 @@ genre og et beat i den — laver et nummer ovenpå det i deres eget program,
 afleverer det, og alle stemmer 1–5 flammer.
 Navnene kommer først frem på ranglisten.
 
-Ingen konti. Man er et kaldenavn i en signeret cookie. Kun admin logger
-ind, og kun for at styre genrer og beats.
+Der er to tilstande:
+
+- **War**: som ovenfor.
+- **Byt**: hver spiller får et beat, et emne og enten hooket eller verset.
+  Når tiden er gået, byttes sangene, så hver spiller laver den resterende del af
+  en andens sang. Til sidst afspilles de hele sange (del 1 og del 2 i træk).
+  Alene laver man selv begge dele.
+
+Og så er der **Dagens udfordring**: samme beat og emne for alle, fra midnat
+til midnat (dansk tid). Ét nummer pr. konto pr. dag. Man kan høre de andres
+og give flammer, når man selv har afleveret, eller når dagen er slut.
+
+**Konti er valgfrie.** Uden konto er man et kaldenavn i en signeret cookie,
+og ens wars huskes i den browser i 7 dage. Med en konto (brugernavn og
+adgangskode, ingen e-mail) følger wars, profil og afleveringer med på alle
+enheder og gemmes, til man selv sletter dem. Man kan slette en war fra sin
+historik, slette sine egne numre og slette kontoen. Glemt adgangskode:
+admin sætter en ny med `python app.py adgangskode <brugernavn>`.
 
 ```
 app.py                      Flask-appen: sikkerhed, oprydning og spillernes ruter
+accounts.py                 konti: opret, log ind/ud, adgangskode, profil, slet (blueprint "konto")
+daily.py                    Dagens udfordring (blueprint "dagens")
 core.py                     konfiguration og fælles småting (ur, tekst, fejlsvar, upload)
 database.py                 skema, migrering, forbindelse, rate limiting
 game.py                     spillets regler: faser, hjulet, hold, point, stillingen, /state
@@ -22,6 +40,10 @@ tests/
 templates/
   base.html                 ramme, CSRF-token som <meta>
   home.html                 startmenuen: Spil (opret / join / storskærm), Tilpas, Indstillinger
+  _mode.html                valget mellem War og Byt
+  account.html              kontoen
+  daily.html                Dagens udfordring
+  wars.html                 tidligere wars
   lobby.html                alle faser som skeletter - lobby.js viser den der er nu (også storskærmen)
   admin.html, admin_login.html
   error.html
@@ -32,15 +54,17 @@ static/
   home.js                   startmenuen og "Tilpas" (kaldenavn, avatar, farve)
   lobby.js                  polling af /state, hjulet, nedtælling, upload, afstemning, podiet
   admin.js                  status på hentninger fra YouTube
+  daily.js                  nedtælling til midnat og flammer på Dagens udfordring
   gear.svg                  tandhjulet - bruges som CSS-maske
   flame.svg                 flammen - bruges som CSS-maske (wordmark, stemmer)
-  fonts/                    Poppins (titler) og Inter (tekst) som woff2, selvhostet (OFL)
+  fonts/                    Poppins (titler) og Chakra Petch (tekst) som woff2, selvhostet (OFL)
 Dockerfile, docker-compose.yml, .env.example
 nginx.songwars.conf.example
 data/                       ← databasen og filerne. Ikke i git.
   songwars.db
   beats/                    admins beats
-  submissions/              afleveringer (slettes efter 7 dage)
+  submissions/              afleveringer (slettes efter 7 dage, med konto: aldrig)
+  daily/                    afleveringer til Dagens udfordring (ryddes ikke)
   tmp/                      uploads mens de bliver tjekket
 ```
 
@@ -200,6 +224,7 @@ Alt kommer fra miljøet (`.env`). Ingen hemmeligheder i koden.
 | `SONGWARS_MAX_BEAT_MB` | `95` | Pr. beat (kun admin). Under Cloudflares 100 MB. |
 | `SONGWARS_LOBBY_HOURS` | `24` | Derefter lukker lobbyen. |
 | `SONGWARS_KEEP_DAYS` | `7` | Derefter slettes alt om lobbyen. |
+| `SONGWARS_ACCOUNT_KEEP_DAYS` | `0` | Wars hvor en med konto var med. `0` = for altid. |
 | `SONGWARS_YT_MAX_MINUTES` | `15` | Beats fra YouTube må højst være så lange. |
 | `SONGWARS_SPIN_SECONDS` | `20` | Hvor længe et hold har til at dreje hjulet, før serveren gør det. |
 | `SONGWARS_REVEAL_SECONDS` | `10` | Hvor længe genren vises før tiden starter. |
@@ -278,9 +303,9 @@ Variablerne står øverst i `static/styles.css`.
   ting: **Poppins** i halvfed, gul (`--accent`), små bogstaver, en tynd
   mørk kant (`--sub-shadow`) og en svag skråning (`--slant`). Genren i
   reveal har samme stil, bare i orange.
-- **Alt andet er roligt og tyndt**: overskrifter i **Inter** med en tynd
+- **Alt andet er roligt og tyndt**: overskrifter i **Chakra Petch** med en tynd
   linje under, labels i små store bogstaver med luft imellem, og uret i
-  tynd Inter.
+  tynd Chakra Petch.
 - **Panelerne** er halvgennemsigtige med en svag lodret gradient og en
   dobbelt kant (tynd lys udenom, mørk indenfor), så byen anes bagved.
   Hvert panel har en tynd farvet linje øverst. Felter, lobbykoden og
@@ -352,7 +377,7 @@ Variablerne står øverst i `static/styles.css`.
   Støv og parallax laves slet ikke. Undtagelserne er genrehjulet (selve
   spillet) og bladene og kragerne i baggrunden, der hører til stemningen —
   de driver roligt og flytter ikke noget, man skal læse eller trykke på.
-- **Fonte** er selvhostede i `static/fonts/` (Poppins og Inter, begge
+- **Fonte** er selvhostede i `static/fonts/` (Poppins og Chakra Petch, begge
   SIL OFL 1.1 — licenserne ligger ved siden af).
 
 ## Oprydning
@@ -365,6 +390,9 @@ forespørgsel der når til det, op:
   resultat kan stadig ses af dem der var med.
 - **Efter 7 dage** slettes lobbyen helt: spillere, stemmer og
   afleveringernes filer. Beats bliver liggende.
+- **Undtagelse:** var en spiller med konto med, bliver lobbyen liggende
+  (`SONGWARS_ACCOUNT_KEEP_DAYS`, standard for altid), indtil alle med
+  konto har slettet den fra deres historik. Dagens udfordring ryddes ikke.
 - Filer i `data/submissions/` og `data/tmp/` som ingen række peger på
   (en upload der døde halvvejs), slettes efter et døgn.
 

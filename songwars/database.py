@@ -134,6 +134,48 @@ CREATE TABLE IF NOT EXISTS skips (
     PRIMARY KEY (lobby_id, position, player_id)
 );
 
+-- Konti (valgfrie). Se accounts.py.
+CREATE TABLE IF NOT EXISTS users (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    pw_hash     TEXT NOT NULL,
+    nick        TEXT,                    -- kaldenavnet fra "Tilpas"
+    avatar      TEXT,
+    color       TEXT,
+    gen         INTEGER NOT NULL DEFAULT 1,   -- "log ud alle steder"
+    created_at  REAL NOT NULL
+);
+
+-- Dagens udfordring. Se daily.py.
+CREATE TABLE IF NOT EXISTS daily (
+    day         TEXT PRIMARY KEY,        -- 2026-12-17, dansk tid
+    beat_id     TEXT,
+    genre_name  TEXT NOT NULL DEFAULT '',
+    beat_title  TEXT NOT NULL DEFAULT '',
+    topic       TEXT NOT NULL DEFAULT '',
+    created_at  REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_entries (
+    id          TEXT PRIMARY KEY,
+    day         TEXT NOT NULL,
+    user_id     INTEGER NOT NULL,
+    file        TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    seconds     REAL NOT NULL,
+    uploaded_at REAL NOT NULL,
+    UNIQUE (day, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS daily_votes (
+    entry_id    TEXT NOT NULL REFERENCES daily_entries(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL,
+    flames      INTEGER NOT NULL CHECK (flames BETWEEN 1 AND 5),
+    at          REAL NOT NULL,
+    PRIMARY KEY (entry_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS hits (
     key   TEXT NOT NULL,
     at    REAL NOT NULL
@@ -149,6 +191,11 @@ CREATE INDEX IF NOT EXISTS players_lobby ON players(lobby_id);
 CREATE INDEX IF NOT EXISTS subs_lobby ON submissions(lobby_id);
 CREATE INDEX IF NOT EXISTS lobbies_created ON lobbies(created_at);
 """
+
+# Indekser paa kolonner der kommer til i COLUMNS - de skal laves bagefter.
+LATE_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS players_user ON players(user_id)",
+)
 
 
 def connect():
@@ -171,8 +218,13 @@ COLUMNS = {
     "lobbies": [("turn_at", "REAL"), ("vote_deadline", "REAL"), ("parent_id", "INTEGER"),
                 ("round_no", "INTEGER NOT NULL DEFAULT 1"),
                 ("practice", "INTEGER NOT NULL DEFAULT 0"),
-                ("listen_idx", "INTEGER"), ("listen_at", "REAL")],
-    "players": [("from_id", "INTEGER"), ("avatar", "TEXT"), ("color", "TEXT")],
+                ("listen_idx", "INTEGER"), ("listen_at", "REAL"),
+                ("mode", "TEXT NOT NULL DEFAULT 'war'"),      # war eller byt
+                ("turn", "INTEGER NOT NULL DEFAULT 1")],      # byt: tur 1 eller 2
+    "players": [("from_id", "INTEGER"), ("avatar", "TEXT"), ("color", "TEXT"),
+                ("user_id", "INTEGER"),                       # kontoen bag spilleren
+                ("forgotten", "INTEGER NOT NULL DEFAULT 0")],  # slettet fra ens historik
+    "submissions": [("removed_at", "REAL")],    # slettet af holdet selv; filen er vaek
     "beats": [("source", "TEXT")],              # youtube:<id>, saa samme video ikke kommer to gange
     "teams": [
         ("spin_order", "INTEGER"),
@@ -182,6 +234,12 @@ COLUMNS = {
         ("beat_title", "TEXT NOT NULL DEFAULT ''"),
         ("spun_at", "REAL"),
         ("spun_by", "INTEGER"),
+        # Byt: et hold pr. sang pr. tur. Tur 2 har samme nummer som sangen
+        # fra tur 1, og spilleren flyttes over paa det (players.team_id).
+        ("turn", "INTEGER NOT NULL DEFAULT 1"),
+        ("topic", "TEXT NOT NULL DEFAULT ''"),
+        ("part", "TEXT NOT NULL DEFAULT ''"),           # hook eller vers
+        ("maker", "INTEGER"),                           # byt: spilleren der laver delen
     ],
 }
 
@@ -202,6 +260,8 @@ def init_db():
                 # Den anden gunicorn-worker naaede det foerst.
                 if "duplicate column" not in str(exc):
                     raise
+    for sql in LATE_INDEXES:
+        conn.execute(sql)
     conn.commit()
     conn.close()
 

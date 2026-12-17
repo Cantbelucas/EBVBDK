@@ -175,6 +175,7 @@
         node.hidden = node.dataset.phase !== view;
       });
       signatures = {};
+      if (phase === "reveal") warned = {};       // byt: tur 2 faar sine egne advarsler
       document.body.dataset.phase = phase;
       // Reveal er en cutscene: sorte bjaelker over og under.
       document.body.classList.toggle("is-letterboxed", phase === "reveal");
@@ -189,7 +190,7 @@
     noteArrivals(data);
 
     var pill = $("phase-pill");
-    pill.textContent = PILLS[phase] || "";
+    pill.textContent = pillText(data);
     pill.className = "phase-pill phase-pill--" + phase;
 
     renderPlayers(data);
@@ -200,6 +201,16 @@
     if (phase === "vote") renderVote(data);
     if (phase === "result") renderResult(data);
     tick();
+  }
+
+  function pillText(data) {
+    var b = data.round && data.round.byt;
+    if (b && (phase === "reveal" || phase === "make" || phase === "extra")) {
+      if (phase === "reveal") return b.turn === 2 ? "Byt!" : "Dit emne og din del";
+      return "Tur " + b.turn + " af 2" + (phase === "extra" ? " · ekstra tid" : "");
+    }
+    if (data.mode === "byt" && phase === "result") return "Sangene";
+    return PILLS[phase] || "";
   }
 
   // Den ekstra tid er lav-skaermen med et andet ur.
@@ -284,6 +295,13 @@
   }
 
   function renderLobby(data) {
+    var modeLine = $("mode-line");
+    if (modeLine) {
+      modeLine.textContent = data.mode === "byt"
+        ? "Byt · lav hooket eller verset, byt, og lav resten af en andens sang · " +
+          plural(data.settings.minutes, "minut", "minutter") + " pr. tur"
+        : "War · " + plural(data.settings.minutes, "minut", "minutter");
+    }
     renderSeries($("lobby-series"), data.series, function (s) {
       return "Runde " + s.round_no + " · stillingen efter " + plural(s.rounds, "runde", "runder");
     });
@@ -670,7 +688,7 @@
       if (landed && !wheel.landed[o.spun_at]) {
         wheel.landed[o.spun_at] = true;
         var who = o.mine ? (solo ? "du" : "i") : turnName(o, solo).toLowerCase();
-        say(who + " fik " + o.genre.toLowerCase() + (o.auto ? " — hjulet drejede selv." : "."));
+        say(who + " fik " + o.genre.toLowerCase() + (o.auto ? ". Hjulet drejede selv." : "."));
         kick();
       }
       if (landed && slice) slice.classList.add("is-taken");
@@ -802,20 +820,48 @@
       t.members.forEach(function (n) { who.appendChild(face(playerByName(n), "avatar avatar--small")); });
       who.appendChild(el("span", "screen-team__name", data.round.solo ? (t.members[0] || "Solo") : "Hold " + t.number));
       li.appendChild(who);
-      li.appendChild(el("span", "screen-team__genre", t.genre || "—"));
+      li.appendChild(el("span", "screen-team__genre", t.genre || "?"));
       if (data.make) li.appendChild(el("span", "screen-team__state", delivered.indexOf(t.number) !== -1 ? "afleveret" : "arbejder …"));
       node.appendChild(li);
     });
   }
 
+  /* Byt: emnet, ens del - og i tur 2 den del, man har faaet. */
+  function renderByt(prefix, data) {
+    var box = $(prefix + "-byt");
+    var b = data.round.byt;
+    if (!box) return;
+    box.hidden = !b;
+    if (!b) return;
+    $(prefix + "-topic").textContent = b.topic;
+    var part = b.turn === 1
+      ? "Du laver " + b.part_label + "."
+      : (b.first && b.first.url ? "Du har fået " + b.other_label + ". Lav " + b.part_label + "."
+                                : "Der kom ikke noget " + b.other_label + ". Lav " + b.part_label + " alligevel.");
+    $(prefix + "-part").textContent = part;
+    var first = $(prefix + "-first");
+    first.hidden = !(b.first && b.first.url);
+    if (b.first && b.first.url) {
+      var audio = $(prefix + "-first-audio");
+      setSrc(audio, b.first.url);
+      window.SW.player(audio, { label: capital(b.other_label), seconds: b.first.seconds });
+      var dl = $(prefix + "-first-dl");
+      if (dl) dl.href = b.first.url + "?hent=1";
+    }
+  }
+
+  function capital(text) { return text ? text.charAt(0).toUpperCase() + text.slice(1) : ""; }
+
   function renderReveal(data) {
+    if (!SCREEN) renderByt("reveal", data);
     if (SCREEN) {
       if (window.SW) window.SW.type($("reveal-label"), "Genrerne er", 55);
       renderScreenTeams($("screen-reveal"), data);
       return;
     }
     // Skrevet ud som paa en skrivemaskine: foerst "Din genre er", saa genren.
-    var label = data.round.solo ? "Din genre er" : "Jeres genre er";
+    var b = data.round.byt;
+    var label = b && b.turn === 2 ? "Byt! Du har fået en sang i" : data.round.solo ? "Din genre er" : "Jeres genre er";
     var genre = data.round.genre;
     if (window.SW) {
       window.SW.type($("reveal-label"), label, 55, function () {
@@ -851,6 +897,11 @@
         $("finish-make-btn").textContent = "Jeg er færdig";
         finish.dataset.confirm = make.mine ? "Afslut runden nu? Det du har afleveret, er med."
                                            : "Afslut runden uden at aflevere?";
+      } else if (round.byt && extra) {
+        $("finish-make-btn").textContent = round.byt.turn === 1 ? "Byt nu" : "Afslut runden nu";
+        finish.dataset.confirm = round.byt.turn === 1
+          ? "Byt nu? Den der ikke har afleveret, giver en tom sang videre."
+          : "Afslut runden nu? Det der er afleveret, er med.";
       } else {
         $("finish-make-btn").textContent = extra ? "Luk afleveringen nu" : "Stop tiden nu";
         finish.dataset.confirm = extra
@@ -859,6 +910,7 @@
       }
     }
     if (SCREEN) { renderScreenTeams($("screen-make"), data); return; }
+    renderByt("make", data);
     $("make-genre").textContent = round.genre;
     $("make-beat").textContent = round.beat;
     if (round.beat_url) {
@@ -928,7 +980,9 @@
     meter.hidden = false;
     fill.style.width = "0%";
     btn.disabled = true;
-    msg.className = "upload__msg";
+    var btnText = btn.textContent;
+    window.SW.swapText(btn, "Sender …");
+    msg.className = "upload__msg shimmer";
     msg.textContent = "Sender …";
 
     xhr.upload.onprogress = function (e) {
@@ -937,20 +991,27 @@
       fill.style.width = pct + "%";
       msg.textContent = pct < 100 ? "Sender … " + pct + " %" : "Tjekker filen …";
     };
+    xhr.onloadend = function () { msg.classList.remove("shimmer"); };
     xhr.onload = function () {
       var data = null;
       try { data = JSON.parse(xhr.responseText); } catch (e) {}
       btn.disabled = false;
       meter.hidden = true;
       if (xhr.status === 200 && data && data.ok) {
-        msg.textContent = "Afleveret.";
+        msg.textContent = "";
+        msg.appendChild(window.SW.check());
+        msg.appendChild(document.createTextNode("Afleveret."));
         sound.received();
         window.SW.buzz(60);
         msg.className = "upload__msg is-good";
+        window.SW.swapText(btn, "Erstat afleveringen");
         uploadForm.reset();
-        $("drop-main").textContent = "Vælg en ny version";
+        var dropMain = $("drop-main");
+        dropMain.textContent = "Vælg en ny version";
+        window.SW.restart(dropMain, "is-dissolve");
         poll();
       } else {
+        window.SW.swapText(btn, btnText);
         msg.textContent = (data && data.error) ||
           (xhr.status === 413 ? "Filen er for stor." : "Det gik ikke (" + xhr.status + "). Prøv igen.");
         msg.className = "upload__msg is-bad";
@@ -958,6 +1019,7 @@
     };
     xhr.onerror = function () {
       btn.disabled = false;
+      window.SW.swapText(btn, btnText);
       meter.hidden = true;
       msg.textContent = "Forbindelsen blev afbrudt. Prøv igen.";
       msg.className = "upload__msg is-bad";
@@ -1001,6 +1063,7 @@
     var before = pending[id] !== undefined ? pending[id] : currentVote(id);
     pending[id] = flames;
     paintRate(group, flames);
+    window.SW.burst(group.querySelector('[data-flames="' + flames + '"]'), 3 + flames * 3);
     var status = group.parentNode.querySelector(".track__status");
     status.textContent = "Gemmer …";
     fetch(state.vote.vote_url, {
@@ -1175,7 +1238,7 @@
       paintRate(li.querySelector(".rate"), flames);
       var status = li.querySelector(".track__status");
       if (pending[t.id] === undefined) {
-        status.textContent = waiting ? "Ikke spillet endnu — hør det først"
+        status.textContent = waiting ? "Ikke spillet endnu. Hør det først"
           : t.flames ? plural(t.flames, "flamme", "flammer") : "Ikke stemt endnu";
       }
       li.classList.toggle("is-voted", !!t.flames);
@@ -1213,8 +1276,13 @@
       row.members.slice(0, 4).forEach(function (n) { faces.appendChild(face(playerByName(n), "avatar avatar--big")); });
       step.appendChild(faces);
       step.appendChild(el("span", "podium__who", solo ? (row.members[0] || "Ukendt") : "Hold " + row.team));
-      step.appendChild(el("span", "podium__score",
-        row.average === null ? "" : row.average.toFixed(1).replace(".", ",") + " flammer"));
+      var score = el("span", "podium__score", "");
+      step.appendChild(score);
+      if (row.average !== null) {
+        window.SW.countUp(score, row.average, { ms: 1100 + (3 - row.place) * 250, format: function (v) {
+          return v.toFixed(1).replace(".", ",") + " flammer";
+        } });
+      }
       var block = el("div", "podium__block");
       block.appendChild(el("span", "podium__place", String(row.place)));
       step.appendChild(block);
@@ -1255,6 +1323,63 @@
     node.appendChild(grid);
   }
 
+  /* Byt: hver sang med sine to dele. "Hele sangen" spiller del 1 og saa
+     del 2 lige efter. */
+  function renderSongs(node, songs) {
+    node.textContent = "";
+    if (!songs.length) node.appendChild(el("li", "empty", "Der blev ikke lavet nogen sange."));
+    songs.forEach(function (song) {
+      var li = el("li", "song" + (song.mine ? " song--mine" : ""));
+      var head = el("div", "song__head");
+      head.appendChild(el("span", "song__number", String(song.number)));
+      var title = el("div", "song__title");
+      title.appendChild(el("p", "song__topic loud", song.topic));
+      title.appendChild(el("p", "song__meta", [song.genre, song.beat].filter(Boolean).join(" · ")));
+      head.appendChild(title);
+      li.appendChild(head);
+
+      var audios = [];
+      song.parts.forEach(function (part) {
+        var row = el("div", "song__part" + (part.mine ? " is-mine" : ""));
+        var who = el("p", "song__who");
+        who.appendChild(face(part.face || { name: part.by }, "avatar avatar--small"));
+        who.appendChild(el("span", "song__label", capital(part.label)));
+        who.appendChild(el("span", "song__by", part.by + (part.mine ? " · dig" : "")));
+        row.appendChild(who);
+        if (part.url) {
+          var a = el("audio", "player");
+          a.preload = "none"; a.src = part.url;
+          row.appendChild(a);
+          window.SW.player(a, { label: capital(part.label) + " · " + part.by, seconds: part.seconds });
+          audios.push(a);
+        } else {
+          row.appendChild(el("p", "song__missing", part.removed ? "Slettet." : "Blev ikke afleveret."));
+        }
+        li.appendChild(row);
+      });
+      // Del 1 slutter -> del 2 starter. Saa er det en hel sang.
+      if (audios.length === 2) {
+        audios[0].addEventListener("ended", function () {
+          audios[1].currentTime = 0;
+          var go = audios[1].play();
+          if (go && go.catch) go.catch(function () {});
+        });
+        var whole = el("button", "btn btn--go song__play", "Afspil hele sangen");
+        whole.type = "button";
+        whole.addEventListener("click", function () {
+          audios[1].pause();
+          audios[0].currentTime = 0;
+          var go = audios[0].play();
+          if (go && go.catch) go.catch(function () {});
+        });
+        head.appendChild(whole);
+      }
+      node.appendChild(li);
+    });
+  }
+
+  var celebrated = false;
+
   function renderResult(data) {
     var r = data.result, round = data.round;
     if (!data.practice) renderSeries($("result-series"), data.series, function (s) {
@@ -1274,10 +1399,19 @@
         if (SCREEN) setTimeout(function () { location.href = data.next.url; }, 4000);
       }
     }
-    $("result-beat").textContent = round.genre
-      ? (round.solo ? "Din genre: " : "Jeres genre: ") + round.genre + " · " + round.beat : "";
+    $("result-beat").textContent = data.mode === "byt" ? ""
+      : round.genre ? (round.solo ? "Din genre: " : "Jeres genre: ") + round.genre + " · " + round.beat : "";
     if (!changed("result", r)) return;
+    $("songs").hidden = data.mode !== "byt";
+    $("ranking").hidden = data.mode === "byt";
+    if (data.mode === "byt") { renderSongs($("songs"), r.songs || []); return; }
     renderPodium($("podium"), data.practice ? [] : r.ranking, round.solo);
+    // Vinderen: gloeder fra toppen af podiet - en gang, naar resultatet kommer.
+    var top = document.querySelector(".podium__step--1 .podium__faces");
+    if (top && !celebrated) {
+      celebrated = true;
+      setTimeout(function () { window.SW.burst(top, 46, { big: true }); }, 700);
+    }
     renderStats($("round-stats"), r.stats || []);
     renderPractice($("result-series"), data.practice_summary);
 
@@ -1308,10 +1442,14 @@
         body.appendChild(score);
       }
 
-      var a = el("audio", "player");
-      a.preload = "none"; a.src = row.url;
-      body.appendChild(a);
-      window.SW.player(a, { label: row.label || who, seconds: row.seconds });
+      if (row.url) {
+        var a = el("audio", "player");
+        a.preload = "none"; a.src = row.url;
+        body.appendChild(a);
+        window.SW.player(a, { label: row.label || who, seconds: row.seconds });
+      } else {
+        body.appendChild(el("p", "rank__meta", "Nummeret er slettet af holdet."));
+      }
       var meta = [row.genre];                   // nummer og laengde staar i afspilleren
       if (!round.solo && row.by) meta.push("afleveret af " + row.by);
       body.appendChild(el("p", "rank__meta", meta.filter(Boolean).join(" · ")));
@@ -1327,7 +1465,7 @@
       var ul = el("ul", "missing__list");
       r.missing.forEach(function (m) {
         ul.appendChild(el("li", "", round.solo ? (m.members[0] || "Ukendt")
-                                               : "Hold " + m.team + " — " + m.members.join(", ")));
+                                               : "Hold " + m.team + ": " + m.members.join(", ")));
       });
       missing.appendChild(ul);
     }
@@ -1350,11 +1488,18 @@
     soundFor(p, first);
     if (p === "lobby") say(first ? "venter på de andre …" : "");
     if (p === "spin" && !first) say("hjulet bestemmer. alle får hver sin genre.");
-    if (p === "reveal") say((data.round.solo ? "din" : "jeres") + " genre er … " + data.round.genre.toLowerCase() + ".");
+    var byt = data.round && data.round.byt;
+    if (p === "reveal" && byt && byt.turn === 2) {
+      say("byt! " + (byt.first && byt.first.url ? "lyt til " + byt.other_label + " og lav " + byt.part_label + "."
+                                                 : "lav " + byt.part_label + "."));
+    } else if (p === "reveal" && byt) {
+      say("emnet er " + byt.topic.toLowerCase() + ". du laver " + byt.part_label + ".");
+    } else if (p === "reveal") say((data.round.solo ? "din" : "jeres") + " genre er … " + data.round.genre.toLowerCase() + ".");
     if (p === "make" && !first) say("tiden går. hent beatet.");
     if (p === "extra") say("tiden er gået. " + (data.round.solo || data.practice ? "du" : "i") + " har " +
                            minutesText(data.round.extra) + " ekstra til at aflevere.");
     if (p === "vote") say(first ? "lyt med. giv flammer." : "tiden er gået. nu skal der stemmes.");
+    if (p === "result" && data.mode === "byt") { say("her er sangene."); return; }
     if (p === "result" && data.practice) {
       say(data.result.ranking.length ? "nummeret er i hus. godt gået." : "du nåede det ikke denne gang.");
       return;
@@ -1424,6 +1569,7 @@
       var key = extra ? "x" : "m";
       if (secs > 0 && secs <= 10 && warned[key + "tick"] !== secs) {
         warned[key + "tick"] = secs;
+        window.SW.restart($("timer-text"), "is-pop");
         sound.count(secs);
         if (secs === 10 || secs === 3) window.SW.buzz(secs === 3 ? [60, 40, 60, 40, 60] : 50);
       }

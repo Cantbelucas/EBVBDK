@@ -6,7 +6,12 @@
 
    Profilen (kaldenavn, avatar, farve) gemmes i browseren (sw-profile) og
    saettes ind i formularerne, naar man kommer med eller opretter en lobby.
-   Serveren godtager kun avatarer og farver fra sin egen liste. */
+   Serveren godtager kun avatarer og farver fra sin egen liste.
+
+   Er man logget ind, er profilen kontoens (data-account): den vinder over
+   browserens, og en aendring i "Tilpas" gemmes ogsaa paa kontoen - saa den
+   er ens paa computeren og telefonen. Har kontoen ingen profil endnu, faar
+   den browserens. */
 
 (function () {
   "use strict";
@@ -29,9 +34,38 @@
     });
   } catch (e) {}
 
+  var account = null;
+  try { account = start.dataset.account ? JSON.parse(start.dataset.account) : null; } catch (e) {}
+  var pushTimer = null;
+
+  function pushProfile() {
+    if (!account || !start.dataset.profileUrl) return;
+    clearTimeout(pushTimer);
+    // Kaldenavnet skrives et bogstav ad gangen - vent til man holder pause.
+    pushTimer = setTimeout(function () {
+      var body = new URLSearchParams();
+      body.set("name", profile.name); body.set("avatar", profile.avatar); body.set("color", profile.color);
+      var meta = document.querySelector('meta[name="csrf"]');
+      fetch(start.dataset.profileUrl, {
+        method: "POST", body: body, credentials: "same-origin",
+        headers: { "X-CSRF-Token": meta ? meta.content : "", "X-Requested-With": "fetch" }
+      }).catch(function () {});
+    }, 600);
+  }
+
+  if (account) {
+    if (account.name || account.avatar || account.color) {
+      ["name", "avatar", "color"].forEach(function (k) { profile[k] = account[k] || ""; });
+      try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (e) {}
+    } else if (profile.name || profile.avatar || profile.color) {
+      pushProfile();
+    }
+  }
+
   function saveProfile() {
     try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (e) {}
     paintProfile();
+    pushProfile();
   }
 
   function initials(name) {

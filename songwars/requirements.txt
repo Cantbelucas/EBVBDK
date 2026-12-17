@@ -5,3 +5,6 @@ gunicorn==23.0.0
 # (docker compose build --pull). [default] tager yt-dlp-ejs med, som
 # deno bruger til YouTubes JavaScript.
 yt-dlp[default]
+# Tidszonerne til "dagens udfordring" (dansk midnat). Den slanke Python-
+# container har ikke altid systemets.
+tzdata

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set is_owner = me.id == lobby.owner_id %}
 {% set invite = url_for('home', kode=lobby.code, _external=True) %}
-{% block title %}Lobby {{ lobby.code }} — Songwars{% endblock %}
+{% block title %}Lobby {{ lobby.code }} · Songwars{% endblock %}
 {% block mainclass %}wrap wrap--wide{% endblock %}
 {% block bodyclass %}{% if screen %}is-screen{% endif %}{% endblock %}
 
@@ -28,7 +28,7 @@
      data-kick-url="{{ url_for('kick', code=lobby.code) }}">
 
   <noscript>
-    <p class="card">Songwars kræver JavaScript — lobbyen opdateres løbende fra serveren.</p>
+    <p class="card">Songwars kræver JavaScript. Lobbyen opdateres løbende fra serveren.</p>
   </noscript>
 
   <section class="card stage" id="stage" aria-labelledby="stage-title">
@@ -48,6 +48,7 @@
       </div>
 
       <h1 class="stage__title" id="stage-title" data-wave>Venter på flere spillere<span class="dots" aria-hidden="true"></span></h1>
+      <p class="mode-line" id="mode-line"></p>
       {# Runde 2 og frem: stillingen indtil nu. #}
       <div class="series" id="lobby-series" hidden></div>
 
@@ -64,9 +65,10 @@
           <summary>Indstillinger</summary>
           <form method="post" action="{{ url_for('lobby_settings', code=lobby.code) }}" class="settings__form">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            {% with name="mode", current=lobby.mode %}{% include "_mode.html" %}{% endwith %}
             <div class="pair">
               <label class="field">
-                <span class="field__label">Tid i minutter</span>
+                <span class="field__label">{{ 'Tid pr. tur i minutter' if lobby.mode == 'byt' else 'Tid i minutter' }}</span>
                 <input class="input" type="number" name="minutes" value="{{ lobby.minutes }}"
                        min="{{ minutes_range[0] }}" max="{{ minutes_range[1] }}" required>
               </label>
@@ -143,13 +145,21 @@
         <p class="genrecard__label" id="reveal-label">Din genre er</p>
         <h1 class="reveal__genre loud" id="reveal-genre"></h1>
       </div>
+      {# Byt: emnet og hvilken del man laver. I tur 2: den del man har faaet. #}
+      <div class="bytcard" id="reveal-byt" hidden>
+        <p class="bytcard__topic">Emne: <strong id="reveal-topic"></strong></p>
+        <p class="bytcard__part loud" id="reveal-part"></p>
+        <div class="bytcard__first" id="reveal-first" hidden>
+          <audio class="player" id="reveal-first-audio" preload="none"></audio>
+        </div>
+      </div>
       {% if screen %}
         <ol class="screen-teams" id="screen-reveal"></ol>
       {% else %}
         <p class="reveal__beat">Beat: <strong id="reveal-beat"></strong></p>
         <div class="teamcard" id="reveal-team"></div>
       {% endif %}
-      <p class="muted">Tiden starter om <strong class="num" id="reveal-left">—</strong></p>
+      <p class="muted">Tiden starter om <strong class="num" id="reveal-left">…</strong></p>
     </div>
 
     {# ---------- 4. Lav / aflever ---------- #}
@@ -163,6 +173,15 @@
       {% if screen %}
       <ol class="screen-teams" id="screen-make"></ol>
       {% else %}
+      <div class="bytcard bytcard--make" id="make-byt" hidden>
+        <p class="bytcard__topic">Emne: <strong id="make-topic"></strong></p>
+        <p class="bytcard__part" id="make-part"></p>
+        <div class="bytcard__first" id="make-first" hidden>
+          <audio class="player" id="make-first-audio" preload="none"></audio>
+          <a class="btn btn--quiet" id="make-first-dl" href="#">Hent den</a>
+        </div>
+      </div>
+
       <div class="beatcard">
         <p class="muted" id="make-genre"></p>
         <h2 class="beatcard__title" id="make-beat"></h2>
@@ -241,10 +260,12 @@
 
     {# ---------- 6. Resultat ---------- #}
     <div class="phase" data-phase="result" hidden>
-      <h1 class="stage__title" data-wave>Resultat</h1>
+      <h1 class="stage__title" id="result-title" data-wave>{{ 'Sangene' if lobby.mode == 'byt' else 'Resultat' }}</h1>
       <p class="muted" id="result-beat"></p>
       {# Podiet: top 3. Under det hele ranglisten med numrene. #}
       <div class="podium" id="podium" hidden></div>
+      {# Byt: alle sangene, del for del, med hvem der lavede hvad. #}
+      <ol class="songs" id="songs" hidden></ol>
       <div class="stats" id="round-stats" hidden></div>
       <ol class="ranking" id="ranking"></ol>
       <div class="missing" id="missing" hidden></div>

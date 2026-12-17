@@ -19,19 +19,21 @@
   font-display: swap;
   src: url("fonts/poppins-600.woff2") format("woff2");
 }
+/* Chakra Petch: kantede, lidt tekniske bogstaver - som menuerne i et
+   PS2-spil. */
 @font-face {
-  font-family: "Inter";
+  font-family: "Chakra Petch";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("fonts/inter-400.woff2") format("woff2");
+  src: url("fonts/chakra-petch-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Inter";
+  font-family: "Chakra Petch";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url("fonts/inter-600.woff2") format("woff2");
+  src: url("fonts/chakra-petch-600.woff2") format("woff2");
 }
 
 :root {
@@ -55,7 +57,7 @@
   --panel-edge:
     inset 0 0 0 1px var(--line-dark),
     inset 0 1px 0 1px rgba(255, 255, 255, 0.05),
-    0 10px 30px rgba(0, 0, 0, 0.35);
+    0 2px 0 rgba(0, 0, 0, 0.45);             /* en haard kant under, ingen bloed skygge */
 
   /* Afstande */
   --s1: 4px;
@@ -72,7 +74,7 @@
 
   /* Skrift */
   --display: "Poppins", "Century Gothic", "Futura", system-ui, sans-serif;
-  --font:    "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font:    "Chakra Petch", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --fs-h1:    26px;
   --fs-h2:    17px;
   --fs-body:  16px;
@@ -199,6 +201,12 @@ strong, b { font-weight: 600; }
   color: var(--text);
   margin-bottom: var(--s4);
 }
+/* I et panel: en tynd linje under titlen, der falmer ud mod hoejre. */
+.card > .card__title,
+.card > form > .card__title {
+  padding-bottom: var(--s3);
+  background: linear-gradient(90deg, rgba(236, 226, 210, 0.28), transparent 75%) left bottom / 100% 1px no-repeat;
+}
 
 /* ---------- Titlerne kommer frem af taagen ----------
    common.js deler titlen op i bogstaver (.ch) med hvert sit nummer (--i).
@@ -287,27 +295,43 @@ strong, b { font-weight: 600; }
 }
 .wrap--wide { max-width: 1100px; }
 
-/* Panelerne: halvgennemsigtige, med en tynd lys kant udenom og en moerk
-   indenfor - den dobbelte kant fra menuerne dengang. Byen anes bagved.
-   Hvert panel har en tynd farvet linje oeverst (--tint). */
+/* Panelerne: menuplader med skraa hjoerner oeverst til venstre og nederst
+   til hoejre, som i en spilmenu. Kanten (::before) er lys foroven og
+   falmer nedad; i det oeverste hjoerne sidder et hak i panelets farve
+   (--tint). Fyldet (::after) er halvgennemsigtigt, saa byen anes bagved.
+   Pseudo-elementerne ligger bag indholdet, saa intet bliver klippet. */
 .card {
   --tint: var(--line);
+  --cut: 18px;
   position: relative;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  box-shadow: var(--panel-edge);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  isolation: isolate;
   padding: var(--s5);
   animation: surface 600ms var(--ease) both;
 }
-.card::before {
+.card::before,
+.card::after {
   content: "";
   position: absolute;
-  top: -1px; left: 12px; right: 12px;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--tint) 20%, var(--tint) 80%, transparent);
+  pointer-events: none;
+}
+.card::before {
+  inset: 0;
+  z-index: -2;
+  background:
+    linear-gradient(135deg, var(--tint) 0 calc((var(--cut) + 9px) * 0.7071), transparent 0),
+    linear-gradient(180deg, rgba(236, 226, 210, 0.34), rgba(236, 226, 210, 0.1) 40%, rgba(236, 226, 210, 0.16));
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.card::after {
+  inset: 1px;
+  z-index: -1;
+  --c2: calc(var(--cut) + 4px);
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
+    var(--panel);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  clip-path: polygon(var(--c2) 0, 100% 0, 100% calc(100% - var(--cut) + 0.6px), calc(100% - var(--cut) + 0.6px) 100%, 0 100%, 0 var(--c2));
 }
 .card + .card { margin-top: var(--s5); }
 .narrow { max-width: 440px; margin: var(--s6) auto 0; }
@@ -317,17 +341,60 @@ strong, b { font-weight: 600; }
   to   { opacity: 1; transform: none; filter: none; }
 }
 
-.flash { max-width: 1100px; margin: 0 auto var(--s4); padding: 0 var(--s4); }
-.flash p {
-  background: linear-gradient(180deg, rgba(244, 212, 58, 0.18), rgba(244, 212, 58, 0.08));
+/* Beskeder fra serveren: toasts der glider ned fra toppen (common.js). */
+.flash {
+  position: fixed;
+  top: var(--s4);
+  left: 50%;
+  z-index: 90;
+  display: grid;
+  gap: var(--s2);
+  width: min(520px, calc(100vw - 2 * var(--s4)));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s3) var(--s3) var(--s4);
+  background: linear-gradient(180deg, #34302c 0%, #24221f 100%);
   color: var(--text);
   border: 1px solid rgba(244, 212, 58, 0.55);
   border-radius: var(--r-ctl);
-  padding: var(--s3) var(--s4);
+  box-shadow: var(--panel-edge), 0 14px 34px rgba(0, 0, 0, 0.55);
   font-size: var(--fs-small);
-  animation: surface 400ms var(--ease) both;
+  pointer-events: auto;
+  animation: toast-in 420ms var(--ease) both;
 }
-.flash p + p { margin-top: var(--s2); }
+.toast__text { flex: 1; min-width: 0; }
+.toast__close {
+  flex: none; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--r-ctl); background: transparent;
+  color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer;
+}
+.toast__close:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+/* Fejl: roed kant - og den rykker sig, naar den kommer. */
+.toast--error { border-color: rgba(228, 123, 98, 0.75); }
+.toast--error::before {
+  content: "!"; flex: none; display: grid; place-items: center; width: 22px; height: 22px;
+  border-radius: 50%; background: var(--bad); color: var(--accent-ink); font-weight: 700; font-size: 13px;
+}
+.toast--error { animation: toast-in 420ms var(--ease) both, shake 460ms 380ms cubic-bezier(.36, .07, .19, .97) both; }
+.toast.is-leaving { animation: toast-out 260ms var(--ease) both; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-16px) scale(0.97); filter: blur(4px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+@keyframes toast-out {
+  to { opacity: 0; transform: translateY(-12px) scale(0.97); filter: blur(3px); }
+}
+@keyframes shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(3px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
 
 .foot { text-align: center; margin-top: var(--s6); font-size: var(--fs-small); }
 .foot a { color: var(--muted); }
@@ -337,26 +404,30 @@ strong, b { font-weight: 600; }
 .field { display: block; margin-bottom: var(--s4); }
 .field__label { display: block; margin-bottom: var(--s2); }
 
+/* Felterne: moerke og flade, med en kant forneden der lyser gult, naar
+   man skriver - og et lille skraat hjoerne, ligesom panelerne. */
 .input {
   display: block;
   width: 100%;
   height: var(--ctl-h);
   padding: 0 var(--s3);
-  border: 1px solid var(--line-dark);
-  border-bottom-color: var(--line);
-  border-radius: var(--r-ctl);
-  background: var(--well);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+  border: 0;
+  border-bottom: 2px solid rgba(236, 226, 210, 0.2);
+  border-radius: 0;
+  background: rgba(6, 6, 8, 0.62);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.5);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
   color: var(--text);
   font-size: var(--fs-body);               /* under 16 px zoomer iOS ind */
-  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+  transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease);
 }
-.input:hover { border-color: var(--line); }
+.input:hover { border-bottom-color: rgba(236, 226, 210, 0.4); }
 .input:focus {
   outline: none;
-  border-color: rgba(244, 212, 58, 0.8);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 0 3px rgba(244, 212, 58, 0.16);
+  border-bottom-color: var(--accent);
+  background: linear-gradient(0deg, rgba(244, 212, 58, 0.09), rgba(244, 212, 58, 0) 60%), rgba(6, 6, 8, 0.7);
 }
+.input:focus-visible { outline: none; }
 input[type="file"].input { height: auto; min-height: var(--ctl-h); padding: var(--s1) var(--s3) var(--s1) var(--s1); }
 input[type="file"].input::file-selector-button {
   height: 32px;
@@ -440,6 +511,17 @@ select.input {
   cursor: not-allowed;
 }
 
+/* De glansede knapper faar de samme skraa hjoerner som panelerne. */
+.btn:not(.btn--quiet) {
+  border-radius: 0;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+/* Fokus: rammen ville blive klippet af hjoernerne, saa den tegnes indeni. */
+.btn:not(.btn--quiet):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--accent-ink);
+}
+.btn--small:not(.btn--quiet) { clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
 .btn--go {
   background: linear-gradient(180deg, #fbe788 0%, #f4d43a 50%, #e1bd20 51%, #caa616 100%);
   color: var(--accent-ink);
@@ -878,7 +960,6 @@ body[data-phase="spin"]::after {
   gap: var(--s3);
   padding: var(--s2) var(--s2);
   border-bottom: 1px solid var(--line-soft);
-  border-left: 2px solid transparent;
   transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease);
 }
 .turn__n {
@@ -898,9 +979,11 @@ body[data-phase="spin"]::after {
 .turn__name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .turn__members { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .turn__genre { flex: none; font-size: var(--fs-small); color: var(--muted); text-align: right; }
-.turn.is-now {
-  border-left-color: var(--accent);
-  background: linear-gradient(90deg, rgba(244, 212, 58, 0.16), rgba(244, 212, 58, 0) 85%);
+.turn.is-now { background: rgba(244, 212, 58, 0.08); }
+/* Den der har tur: nummeret lyser gult - ingen stribe i siden. */
+.turn.is-now .turn__n {
+  background: linear-gradient(180deg, #fbe788 0%, #f4d43a 50%, #e1bd20 51%, #caa616 100%);
+  color: var(--accent-ink);
 }
 .turn.is-now .turn__genre { color: var(--accent); }
 .turn.is-done .turn__n {
@@ -1611,7 +1694,10 @@ body[data-phase="spin"]::after {
   mask: url("gear.svg") center / contain no-repeat;
 }
 .is-home .gear { display: none; }                 /* forsiden har sin egen menu */
+.prefs-pop::before, .prefs-pop::after { display: none; }
 .prefs-pop {
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
   position: absolute;
   top: calc(100% + var(--s2));
   right: 0;
@@ -1623,7 +1709,17 @@ body[data-phase="spin"]::after {
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   box-shadow: var(--panel-edge), 0 18px 40px rgba(0, 0, 0, 0.6);
-  animation: surface 220ms var(--ease) both;
+  transform-origin: calc(100% - 18px) -8px;
+  animation: morph-in 260ms var(--ease) both;
+}
+.prefs-pop.is-closing { animation: morph-out 170ms ease-in both; pointer-events: none; }
+@keyframes morph-in {
+  from { opacity: 0; transform: scale(0.12, 0.08); border-radius: 50%; filter: blur(4px); }
+  60%  { opacity: 1; filter: none; }
+  to   { opacity: 1; transform: none; border-radius: var(--r-card); }
+}
+@keyframes morph-out {
+  to { opacity: 0; transform: scale(0.12, 0.08); border-radius: 50%; filter: blur(3px); }
 }
 .prefs-pop .field__label { display: block; margin-bottom: var(--s2); }
 
@@ -1723,8 +1819,6 @@ body[data-phase="spin"]::after {
 .menu__item:hover::after, .menu__item:focus-visible::after { opacity: 1; transform: none; }
 .menu__item:hover .menu__label, .menu__item:focus-visible .menu__label { color: var(--accent); letter-spacing: 0.2em; }
 .menu__me { display: flex; align-items: center; gap: var(--s2); font-weight: 600; color: var(--muted); }
-.menu__keys { font-size: var(--fs-label); letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
-@media (hover: none) { .menu__keys { display: none; } }
 
 .panel { animation: surface 400ms var(--ease) both; }
 .panel__back {
@@ -1776,6 +1870,27 @@ body[data-phase="spin"]::after {
 .war__track--1 .war__name { color: var(--accent); }
 .war__info { display: flex; flex-wrap: wrap; gap: 2px var(--s3); font-size: 13px; color: var(--muted); }
 .war__genre { color: var(--flame); font-weight: 600; }
+.war__forget { margin-left: auto; }
+.war__delete { justify-self: start; }
+.btn--small { height: 28px; padding: 0 var(--s3); font-size: 12px; }
+.war__head .war__forget .btn, .war__delete .btn { opacity: 0.7; }
+.war__head .war__forget .btn:hover, .war__delete .btn:hover { opacity: 1; color: var(--bad); border-color: rgba(228, 123, 98, 0.5); }
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--s4); margin-top: var(--s5); }
+
+/* ---------- Konto ---------- */
+.account-doors { margin-top: var(--s2); }
+.account-note { text-align: center; margin-top: var(--s4); }
+.account .card__title { display: flex; align-items: center; gap: var(--s2); }
+.account__stats { display: flex; gap: var(--s6); margin: var(--s2) 0 var(--s4); }
+.account__num { font-family: var(--display); font-weight: 600; font-size: 28px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.account__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.account__more summary { cursor: pointer; margin-bottom: 0; list-style: none; }
+.account__more:not([open]) > summary.card__title { padding-bottom: 0; background: none; }
+.account__more summary::-webkit-details-marker { display: none; }
+.account__more summary::after { content: "›"; margin-left: var(--s2); color: var(--faint); display: inline-block; transition: transform var(--t) var(--ease); }
+.account__more[open] summary { margin-bottom: var(--s4); }
+.account__more[open] summary::after { transform: rotate(90deg); }
+.account__danger { --tint: var(--bad); }
 
 /* "Spil alene" og "Storskaerm" paa forsiden: brede striber under de to doere. */
 .solo-door {
@@ -1926,7 +2041,6 @@ body[data-phase="spin"]::after {
   padding: var(--s3);
   background: var(--well);
   border: 1px solid var(--line-dark);
-  border-left: 2px solid rgba(244, 212, 58, 0.55);
   border-radius: var(--r-ctl);
   animation: surface 500ms var(--ease) both;
 }
@@ -1960,7 +2074,6 @@ body[data-phase="spin"]::after {
   padding: var(--s3) var(--s4);
   background: var(--well);
   border: 1px solid var(--line-dark);
-  border-left: 2px solid var(--line);
   border-radius: var(--r-ctl);
   font-size: 20px;
 }
@@ -1968,7 +2081,7 @@ body[data-phase="spin"]::after {
 .screen-team__name { font-weight: 600; overflow-wrap: anywhere; }
 .screen-team__genre { font-weight: 600; color: var(--flame); text-transform: lowercase; font-family: var(--display); font-size: 24px; }
 .screen-team__state { font-size: var(--fs-small); color: var(--muted); }
-.screen-team.is-done { border-left-color: var(--good); }
+.screen-team.is-done { border-color: rgba(163, 196, 143, 0.45); }
 .screen-team.is-done .screen-team__state { color: var(--good); font-weight: 600; }
 
 /* ---------- "Animationer: fra" (Indstillinger) ----------
@@ -1994,7 +2107,7 @@ html[data-motion="off"] .crows { display: none; }
   .avatar--big { width: 44px; height: 44px; }
   .avatar--big.avatar--emoji { font-size: 26px; }
   :root { --fs-h1: 22px; --fs-h2: 16px; }
-  .card { padding: var(--s4); }
+  .card { padding: var(--s4); --cut: 14px; }
   .lobbycode__code { font-size: 42px; }
   .start .btn { width: 100%; }
   .scene__tree { right: -38vw; height: 70vh; width: 60vh; }
@@ -2023,3 +2136,247 @@ html[data-motion="off"] .crows { display: none; }
   .dots::after { content: "…"; }
   .scene__town, .scene__tree { transform: none; }
 }
+
+/* ============================================================
+   Byt-tilstanden
+   ============================================================ */
+
+/* Valget War / Byt: to knapper som i en menu - den valgte lyser gult. */
+.modes { border: 0; padding: 0; margin: 0 0 var(--s4); min-width: 0; }
+.modes__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.mode { position: relative; cursor: pointer; }
+.mode input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.mode__box {
+  display: grid;
+  gap: 2px;
+  height: 100%;
+  padding: var(--s2) var(--s3);
+  background: rgba(6, 6, 8, 0.62);
+  border-bottom: 2px solid rgba(236, 226, 210, 0.2);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+  transition: border-color var(--t) var(--ease), background var(--t) var(--ease);
+}
+.mode__name { font-weight: 600; }
+.mode__hint { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.mode:hover .mode__box { border-bottom-color: rgba(236, 226, 210, 0.4); }
+/* Valgt: gul kant forneden og et svagt gult skaer opad - som et felt i fokus. */
+.mode input:checked + .mode__box {
+  border-bottom-color: var(--accent);
+  background: linear-gradient(0deg, rgba(244, 212, 58, 0.16), rgba(244, 212, 58, 0.03) 70%), rgba(6, 6, 8, 0.7);
+}
+.mode input:checked + .mode__box .mode__name { color: var(--accent); }
+.mode input:focus-visible + .mode__box { box-shadow: inset 0 0 0 1px var(--accent); }
+.modes--compact { margin: var(--s2) 0 0; }
+.modes--compact .field__label { display: none; }
+.modes--compact .mode__box { padding: 6px var(--s3); text-align: center; }
+
+.mode-line { margin: calc(var(--s3) * -1) 0 var(--s4); color: var(--muted); font-size: var(--fs-small); }
+.mode-line:empty { display: none; }
+
+/* Emnet og ens del - i reveal og over beatet. */
+.bytcard {
+  display: grid;
+  gap: var(--s2);
+  justify-items: center;
+  margin: 0 0 var(--s4);
+  text-align: center;
+}
+.bytcard__topic { color: var(--muted); }
+.bytcard__topic strong { color: var(--text); font-size: 19px; }
+.bytcard__part { font-size: clamp(22px, 5vw, 30px); transform-origin: center; }
+.bytcard__first { width: 100%; max-width: 520px; display: grid; gap: var(--s2); justify-items: center; }
+.bytcard__first .player { width: 100%; }
+.bytcard--make {
+  justify-items: start;
+  text-align: left;
+  padding: var(--s4);
+  background: var(--well);
+  border: 1px solid var(--line-dark);
+  border-bottom-color: var(--line-soft);
+  border-radius: var(--r-ctl);
+}
+.bytcard--make .bytcard__part { font-weight: 600; font-size: var(--fs-body); color: var(--accent); }
+.bytcard--make .bytcard__first { justify-items: start; max-width: none; }
+
+/* Resultatet: sangene, del for del. */
+.songs { display: grid; gap: var(--s3); margin: var(--s4) 0 var(--s5); }
+.song {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--well);
+  border: 1px solid var(--line-dark);
+  border-bottom-color: var(--line-soft);
+  border-radius: var(--r-ctl);
+  animation: surface 500ms var(--ease) both;
+}
+.song:nth-child(2) { animation-delay: 200ms; }
+.song:nth-child(3) { animation-delay: 320ms; }
+.song:nth-child(n + 4) { animation-delay: 420ms; }
+.song--mine { border-color: rgba(163, 196, 143, 0.45); }
+.song__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.song__number {
+  display: grid; place-items: center; width: 40px; height: 40px; flex: none;
+  border: 1px solid rgba(0, 0, 0, 0.75); border-radius: var(--r-ctl);
+  background: linear-gradient(180deg, #5d5953 0%, #48443f 50%, #3b3733 51%, #312e2b 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  font-weight: 600;
+}
+.song__title { flex: 1; min-width: 160px; }
+.song__topic { font-size: 22px; line-height: 1.15; overflow-wrap: anywhere; }
+.song__meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.song__play { margin-left: auto; }
+.song__part { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line-soft); }
+.song__part.is-mine .song__by { color: var(--good); }
+.song__who { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.song__label { font-size: var(--fs-label); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--flame); }
+.song__by { font-weight: 600; }
+.song__missing { font-size: var(--fs-small); color: var(--faint); }
+
+/* Tidligere wars: en byt-sang har to dele under hinanden. */
+.war__topic { color: var(--text); font-weight: 600; }
+.war__part { display: grid; gap: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line-soft); }
+
+/* ============================================================
+   Dagens udfordring
+   ============================================================ */
+.daily { --tint: var(--flame); display: grid; gap: var(--s3); }
+.daily__topic { font-size: clamp(34px, 8vw, 56px); line-height: 1.05; overflow-wrap: anywhere; }
+.daily__beat { color: var(--muted); }
+.daily__genre { color: var(--flame); font-weight: 600; }
+.daily__clock { font-size: var(--fs-small); color: var(--muted); font-variant-numeric: tabular-nums; }
+.daily__clock.is-hot { color: var(--accent); font-weight: 600; }
+.daily__upload { margin-top: var(--s2); }
+.daily .mine { margin-top: var(--s2); }
+.daily__rate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.daily__days { display: grid; gap: 2px; }
+.daily__days a {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: baseline;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-ctl);
+  color: var(--text);
+  text-decoration: none;
+}
+.daily__days a:hover { background: rgba(255, 255, 255, 0.04); }
+.daily__day { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--fs-small); }
+.daily__daytopic { font-weight: 600; overflow-wrap: anywhere; }
+.daily__days .muted { font-size: 13px; }
+@media (max-width: 560px) {
+  .daily__days a { grid-template-columns: 1fr; gap: 0; }
+}
+
+/* ============================================================
+   Overgange (common.js: swapText, check, countUp, burst)
+   Alle slaas fra af "Animationer: fra" (reglen laengere oppe) og af
+   reduceret bevaegelse herunder.
+   ============================================================ */
+
+/* Tekst der skifter i en knap: den nye glider op af taagen. */
+.swap { display: inline-block; animation: swap-in 260ms var(--ease) both; }
+@keyframes swap-in {
+  from { opacity: 0; transform: translateY(6px); filter: blur(3px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+
+/* Fluebenet tegnes: foerst ringen, saa fluebenet. */
+.check { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--good); stroke-width: 2.2;
+         stroke-linecap: round; stroke-linejoin: round; vertical-align: -6px; }
+.check--small { width: 20px; height: 20px; }
+.check__ring { stroke-dasharray: 63; stroke-dashoffset: 63; animation: draw 420ms var(--ease) forwards; opacity: 0.55; }
+.check__mark { stroke-dasharray: 16; stroke-dashoffset: 16; animation: draw 300ms 300ms var(--ease) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.upload__msg .check { margin-right: var(--s2); }
+
+/* Tal der taeller op - og lander med et lille ryk. */
+.is-counting { font-variant-numeric: tabular-nums; }
+.is-landed { display: inline-block; animation: land 360ms var(--ease); }
+@keyframes land {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.18); text-shadow: 0 0 14px rgba(244, 212, 58, 0.55); }
+  100% { transform: scale(1); }
+}
+
+/* Uret de sidste ti sekunder: hvert tal popper ind. */
+.timer__digits.is-pop { animation: digit-pop 420ms var(--ease); }
+@keyframes digit-pop {
+  from { transform: scale(1.14); filter: blur(2px); opacity: 0.6; }
+  to   { transform: none; filter: none; opacity: 1; }
+}
+
+/* Afspil/pause: ikonet drejer sig ind, naar det skifter. */
+.sp__icon.is-swap { animation: icon-swap 240ms var(--ease); }
+@keyframes icon-swap {
+  from { transform: rotate(-90deg) scale(0.4); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+/* Kontakterne: Til/Fra skifter med et lille pust. */
+.toggle.is-flip .toggle__text { display: inline-block; animation: swap-in 240ms var(--ease) both; }
+.toggle.is-on.is-flip { animation: toggle-glow 520ms var(--ease); }
+@keyframes toggle-glow {
+  from { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 0 rgba(244, 212, 58, 0.6); }
+  to   { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 10px rgba(244, 212, 58, 0); }
+}
+
+/* Gloeder fra flammerne - en fast lag oven over det hele. */
+.embers { position: fixed; left: var(--x); top: var(--y); z-index: 95; pointer-events: none; }
+.ember {
+  position: absolute;
+  left: -3px; top: -3px;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--flame);
+  box-shadow: 0 0 6px 1px rgba(227, 160, 76, 0.8);
+  opacity: 0;
+  animation: ember var(--t) var(--d) cubic-bezier(.2, .7, .3, 1) forwards;
+}
+.ember--gold { background: var(--accent); box-shadow: 0 0 8px 1px rgba(244, 212, 58, 0.85); }
+.embers--big .ember { width: 7px; height: 7px; }
+@keyframes ember {
+  0%   { opacity: 1; transform: translate(0, 0) scale(var(--s)); }
+  70%  { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(calc(var(--s) * 0.3)); }
+}
+
+/* Avatarerne paa et hold staar tæt - og glider fra hinanden ved hover. */
+.war__who .avatar + .avatar { margin-left: -10px; transition: margin var(--t) var(--ease), transform var(--t) var(--ease); }
+.war__who .avatar { position: relative; box-shadow: 0 0 0 2px rgba(20, 20, 23, 0.9); }
+.war__track:hover .war__who .avatar + .avatar,
+.war__track:focus-within .war__who .avatar + .avatar { margin-left: 2px; }
+.war__track:hover .war__who .avatar { transform: translateY(-1px); }
+
+/* Shimmer: tekst der venter paa noget. */
+.shimmer,
+.phase-pill.is-loading,
+#waiting-line,
+.screen-team__state:not(:empty) {
+  background: linear-gradient(100deg, var(--muted) 0%, var(--muted) 40%, #f3ecdf 50%, var(--muted) 60%, var(--muted) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+.screen-team.is-done .screen-team__state { background: none; color: var(--good); animation: none; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+
+/* Feltet til filen toemmes: navnet oploeses, og den nye tekst kommer frem. */
+.drop__main.is-dissolve { animation: dissolve 420ms var(--ease) both; }
+@keyframes dissolve {
+  from { opacity: 0; filter: blur(6px); letter-spacing: 0.12em; }
+  to   { opacity: 1; filter: none; letter-spacing: normal; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swap, .is-landed, .timer__digits.is-pop, .sp__icon.is-swap, .toggle.is-flip .toggle__text,
+  .toggle.is-on.is-flip, .drop__main.is-dissolve, .toast, .toast--error, .toast.is-leaving,
+  .prefs-pop, .prefs-pop.is-closing { animation: none; }
+  .check__ring, .check__mark { animation: none; stroke-dashoffset: 0; }
+  .embers { display: none; }
+}
+html[data-motion="off"] .check__ring, html[data-motion="off"] .check__mark { stroke-dashoffset: 0; }
+html[data-motion="off"] .shimmer, html[data-motion="off"] .phase-pill.is-loading,
+html[data-motion="off"] #waiting-line, html[data-motion="off"] .screen-team__state { color: var(--muted); background: none; }

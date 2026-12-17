@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Dagens udfordring · Songwars{% endblock %}
+{% block mainclass %}wrap{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('daily.js') }}" defer></script>
+{% endblock %}
+
+{% block body %}
+<h1 class="page-title" data-wave>{{ 'Dagens udfordring' if is_today else 'Udfordringen ' + day_label }}</h1>
+
+{% if not ch %}
+  <section class="card">
+    <p class="empty">Der er ingen beats endnu, så der er ingen udfordring i dag. En admin skal lægge nogle op.</p>
+  </section>
+{% else %}
+  <section class="card daily" aria-label="Udfordringen">
+    <p class="field__label">{{ day_label }}{% if is_today %} · samme for alle{% endif %}</p>
+    <p class="daily__topic loud">{{ ch.topic }}</p>
+    <p class="daily__beat"><span class="daily__genre">{{ ch.genre_name }}</span> · {{ ch.beat_title }}</p>
+
+    {% if is_today %}
+      <p class="daily__clock" id="daily-clock" data-ends="{{ ends }}" data-now="{{ now_ms }}">
+        Slutter ved midnat</p>
+      {% if not user %}
+        <p class="note">Dagens udfordring kræver en konto: ét nummer pr. person pr. dag, og det bliver gemt.</p>
+        <a class="btn btn--go" href="{{ url_for('konto.account') }}">Log ind eller opret en konto</a>
+      {% else %}
+        {% if beat_ok %}
+          <div class="beatcard">
+            <audio class="player" preload="none" src="{{ url_for('dagens.beat') }}" data-label="Dagens beat"></audio>
+            <a class="btn" href="{{ url_for('dagens.beat', hent=1) }}">Hent beatet</a>
+          </div>
+        {% else %}
+          <p class="note note--warn">Beatet er blevet slettet af en admin.</p>
+        {% endif %}
+
+        <form class="upload daily__upload" method="post" enctype="multipart/form-data"
+              action="{{ url_for('dagens.submit') }}" data-busy="Sender …">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <label class="drop">
+            <input type="file" name="track" required accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav" data-drop>
+            <span class="drop__main" data-drop-label>{{ 'Vælg en ny version' if mine else 'Vælg dit nummer' }}</span>
+            <span class="drop__sub">mp3 eller wav · højst {{ max_upload // (1024 * 1024) }} MB · inden midnat</span>
+          </label>
+          <button class="btn btn--go" type="submit">{{ 'Erstat dit nummer' if mine else 'Aflever' }}</button>
+        </form>
+      {% endif %}
+    {% endif %}
+
+    {% if mine and mine.file %}
+      <div class="mine">
+        <p class="mine__head">Dit nummer</p>
+        <audio class="player" preload="none" src="{{ url_for('dagens.track', entry=mine.id) }}"
+               data-label="Dit nummer" data-seconds="{{ mine.seconds }}"></audio>
+        <form method="post" action="{{ url_for('dagens.delete', entry=mine.id) }}"
+              data-confirm="Slet dit nummer fra {{ day_label }}? Det kan ikke fortrydes.">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="btn btn--quiet btn--small" type="submit">Slet dit nummer</button>
+        </form>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card daily-entries" aria-labelledby="entries-title" data-vote-url="{{ url_for('dagens.vote') }}">
+    <h2 class="card__title" id="entries-title">
+      {{ count }} {{ 'nummer' if count == 1 else 'numre' }}{% if is_today %} indtil nu{% endif %}
+    </h2>
+    {% if not user %}
+      <p class="empty">Log ind for at høre dem.</p>
+    {% elif not listen %}
+      <p class="empty">Aflever dit eget først. Så kan du høre de andres og give flammer.</p>
+    {% elif not entries %}
+      <p class="empty">Ingen har afleveret endnu{% if is_today %}. Bliv den første{% endif %}.</p>
+    {% else %}
+      <ol class="war__tracks">
+        {% for e in entries %}
+          <li class="war__track{% if e.place and e.place <= 3 %} war__track--{{ e.place }}{% endif %}{% if e.own %} is-mine{% endif %}">
+            <span class="war__place">{{ e.place or '–' }}</span>
+            <div class="war__body">
+              <p class="war__who">
+                <span class="avatar avatar--small{% if e.color in colors %} tint--{{ e.color }}{% endif %}{% if e.avatar %} avatar--emoji{% endif %}"
+                      aria-hidden="true">{{ e.avatar or e.name[:1] | upper }}</span>
+                <span class="war__name">{{ e.name }}{% if e.own %} · dig{% endif %}</span>
+              </p>
+              <p class="war__info">
+                <span data-avg>{% if e.average is none %}ingen flammer endnu{% else %}{{ '%.1f' | format(e.average) | replace('.', ',') }} flammer · {{ e.votes }} {{ 'stemme' if e.votes == 1 else 'stemmer' }}{% endif %}</span>
+              </p>
+              <audio class="player" preload="none" src="{{ e.url }}" data-label="{{ e.name }}" data-seconds="{{ e.seconds }}"></audio>
+              {% if not e.own %}
+                <div class="daily__rate">
+                  <div class="rate" role="radiogroup" aria-label="Flammer til {{ e.name }}" data-entry="{{ e.id }}" data-flames="{{ e.flames or '' }}">
+                    {% for n in range(1, 6) %}
+                      <button class="rate__btn{% if e.flames and n <= e.flames %} is-lit{% endif %}" type="button"
+                              role="radio" data-flames="{{ n }}" aria-checked="{{ 'true' if e.flames == n else 'false' }}"
+                              aria-label="{{ n }} {{ 'flamme' if n == 1 else 'flammer' }}"><span class="flame"></span></button>
+                    {% endfor %}
+                  </div>
+                  <span class="track__status" role="status"></span>
+                </div>
+              {% endif %}
+              {% if admin and not e.own %}
+                <form method="post" action="{{ url_for('dagens.delete', entry=e.id) }}"
+                      data-confirm="Slet {{ e.name }}s nummer? (admin)">
+                  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                  <button class="btn btn--quiet btn--small" type="submit">Slet (admin)</button>
+                </form>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if days %}
+  <section class="card" aria-labelledby="days-title">
+    <h2 class="card__title" id="days-title">De sidste dage</h2>
+    <ul class="daily__days">
+      {% for d in days %}
+        <li><a href="{{ url_for('dagens.old_day', day=d.day) }}">
+          <span class="daily__day">{{ d.day }}</span>
+          <span class="daily__daytopic">{{ d.topic }}</span>
+          <span class="muted">{{ d.genre_name }} · {{ d.n }} {{ 'nummer' if d.n == 1 else 'numre' }}</span>
+        </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
+
+<p class="foot">{% if not is_today %}<a href="{{ url_for('dagens.page') }}">Til dagens udfordring</a> · {% endif %}<a href="{{ url_for('home') }}">Til forsiden</a></p>
+{% endblock %}

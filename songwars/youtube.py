@@ -86,7 +86,7 @@ def explain(message):
     if "age" in low and "confirm" in low:
         return "Videoen har aldersgrænse, så serveren kan ikke hente den."
     if "http error 403" in low:
-        return ("YouTube svarede 403. yt-dlp skal nok opdateres — byg containeren igen "
+        return ("YouTube svarede 403. yt-dlp skal nok opdateres. Byg containeren igen "
                 "(se DEPLOY.md).")
     if "ffmpeg" in low and ("not found" in low or "not installed" in low):
         return "ffmpeg mangler på serveren."

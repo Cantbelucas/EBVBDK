@@ -225,7 +225,7 @@ def recent_imports(conn):
     t = now()
     conn.execute("UPDATE imports SET status = 'failed', message = ?, updated_at = ?"
                  " WHERE status = 'running' AND created_at < ?",
-                 ("Hentningen blev afbrudt — serveren blev nok genstartet. Prøv igen.", t,
+                 ("Hentningen blev afbrudt. Serveren blev nok genstartet. Prøv igen.", t,
                   t - YT_STALE_SECONDS))
     conn.commit()
     rows = conn.execute(
@@ -255,7 +255,7 @@ def admin_youtube():
         return fail(400, "Vælg en genre.", back)
     have = conn.execute("SELECT title FROM beats WHERE source = ?", ("youtube:" + vid,)).fetchone()
     if have:
-        return fail(409, "Den video er lagt op før — som {0}.".format(have["title"]), back)
+        return fail(409, "Den video er lagt op før, som {0}.".format(have["title"]), back)
     recent_imports(conn)                               # rydder doede hentninger op foerst
     if conn.execute("SELECT 1 FROM imports WHERE video = ? AND status = 'running'", (vid,)).fetchone():
         return fail(409, "Den video bliver hentet lige nu.", back)

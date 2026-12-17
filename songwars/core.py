@@ -59,6 +59,7 @@ DB_PATH = DATA / "songwars.db"
 BEATS = DATA / "beats"
 SUBS = DATA / "submissions"
 TMP = DATA / "tmp"
+DAILY = DATA / "daily"          # dagens udfordring - ryddes ikke af oprydningen
 CACHE = DATA / "cache"          # deno og yt-dlp (DENO_DIR, XDG_CACHE_HOME i Dockerfile)
 
 SECRET_KEY = os.environ.get("SONGWARS_SECRET_KEY", "")
@@ -70,6 +71,11 @@ MAX_UPLOAD = env_int("SONGWARS_MAX_UPLOAD_MB", 50, 1, 95) * 1024 * 1024
 MAX_BEAT = env_int("SONGWARS_MAX_BEAT_MB", 95, 1, 95) * 1024 * 1024
 LOBBY_SECONDS = env_int("SONGWARS_LOBBY_HOURS", 24, 1, 168) * 3600
 KEEP_SECONDS = env_int("SONGWARS_KEEP_DAYS", 7, 1, 90) * 86400
+# Runder med mindst en spiller med konto: saa laenge. 0 = for altid - til
+# man selv sletter dem.
+ACCOUNT_KEEP_SECONDS = env_int("SONGWARS_ACCOUNT_KEEP_DAYS", 0, 0, 36500) * 86400
+# Saa laenge husker cookien en (og ens login).
+SESSION_SECONDS = max(KEEP_SECONDS, 180 * 86400)
 REVEAL_SECONDS = env_int("SONGWARS_REVEAL_SECONDS", 10, 0, 120)
 # Et upload paa 50 MB tager tid. Det der naar frem lige efter nul, faar
 # lov - alt efter det her afvises. Saet til 0 for at vaere helt stram.
@@ -106,6 +112,26 @@ COLORS = {"gul": "#f4d43a", "orange": "#e3a04c", "roed": "#e47b62", "groen": "#a
 COLOR_NAMES = {"gul": "Gul", "orange": "Orange", "roed": "Rød", "groen": "Grøn",
                "blaa": "Blå", "lilla": "Lilla", "graa": "Grå"}
 
+# Byt-tilstanden: man laver hooket eller verset, saa byttes der, og den
+# der faar sangen, laver resten. Emnerne trækkes herfra.
+TOPICS = (
+    "Sidste bus hjem", "Penge på kontoen", "Mandag morgen", "Ekskæresten", "Barndomsgaden",
+    "Første million", "Ingen sover", "Familien", "Sommer i byen", "Regnvejr",
+    "Venner der forsvandt", "Natteliv", "Drømmen", "Fake folk", "At komme hjem",
+    "Telefonen ringer", "Under gadelygterne", "Hævn", "Første kærlighed", "Stress",
+    "Hustle", "Skolen", "Weekend", "Mor", "Loyalitet", "Jalousi", "Et nyt kapitel",
+    "Ingen tid", "Vinter", "Tog til København", "Sidste chance", "Tømmermænd",
+    "Rejsen", "Studiet kl. 3", "Bedste ven", "Det glemte jeg aldrig", "Guld",
+    "Fortrydelse", "Kørt ud på en sidevej", "Stjernerne", "Ingen gider", "Fest",
+    "Stilhed", "Hjemve", "Kold som is", "Sneakers", "Ny by", "Spejlet",
+    "Alt eller intet", "Klokken 5 om morgenen",
+)
+PARTS = {"hook": "hooket", "vers": "verset"}
+OTHER_PART = {"hook": "vers", "vers": "hook"}
+MODES = ("war", "byt")
+# Byt: saa lang tid til at hoere den sang, man har faaet, foer tiden starter.
+SWAP_REVEAL_SECONDS = 15
+
 MAX_PLAYERS = 40
 MINUTES_RANGE = (1, 180)
 TEAM_RANGE = (1, 10)
@@ -126,6 +152,9 @@ LIMITS = {
     "admin": (6, 900),
     "vote": (300, 600),
     "spin": (30, 600),
+    "signup": (5, 3600),
+    "login": (10, 900),
+    "login_user": (10, 900),
 }
 
 ONLINE_SECONDS = 15        # set inden for, saa staar man som "her"
@@ -149,7 +178,7 @@ def check_config():
     if problems:
         sys.exit("Songwars kan ikke starte:\n  - " + "\n  - ".join(problems))
 
-    for folder in (DATA, BEATS, SUBS, TMP, CACHE):
+    for folder in (DATA, BEATS, SUBS, TMP, CACHE, DAILY):
         try:
             folder.mkdir(parents=True, exist_ok=True)
             probe = folder / ".skrivbar"
@@ -181,7 +210,7 @@ def clean_text(text, limit):
 
 def clock(seconds):
     if not seconds or seconds <= 0:
-        return "—"
+        return "-:--"
     total = int(round(seconds))
     minutes, secs = divmod(total, 60)
     if minutes >= 60:
@@ -221,7 +250,7 @@ def fail(status, message, back=None):
     """Fejl til et fetch-kald som JSON, til en formular som flash + redirect."""
     if wants_json():
         return json_error(status, message)
-    flash(message)
+    flash(message, "error")
     return redirect(back or request.referrer or url_for("home"))
 
 

@@ -38,6 +38,7 @@ os.environ.update({
     "SONGWARS_IP_HEADER": "CF-Connecting-IP",
 })
 sys.path.insert(0, str(APP_DIR))
+import accounts as accounts_mod  # noqa: E402
 import admin  # noqa: E402
 import app  # noqa: E402
 import core  # noqa: E402
@@ -678,6 +679,327 @@ check("efter 7 dage: lobbyer og afleveringer slettet", subs_before == 4 and list
 check("beats bliver liggende", len(list(core.BEATS.iterdir())) == 4)
 s, _ = state(owner, code)
 check("slettet lobby giver 404", s == 404)
+
+
+# ---------- konti ----------
+def run_cleanup(cl):
+    app._next_cleanup[0] = 0
+    c_ = database.connect(); c_.execute("UPDATE meta SET value='0' WHERE key='cleanup_at'"); c_.commit()
+    cl.get("/")
+
+
+def solo_round(cl, name="Ene"):
+    """Spil alene en runde igennem, med en aflevering. Returnerer koden."""
+    r_ = post(cl, "/alene", {"name": name, "minutes": "5"})
+    c_ = r_.headers["Location"].rsplit("/", 1)[-1]
+    clock[0] += core.SPIN_INTRO
+    cl.post("/l/%s/spin" % c_, headers={"X-CSRF-Token": cl.token, "X-Requested-With": "fetch"})
+    clock[0] += core.SPIN_MS / 1000 + core.SPIN_REST + core.REVEAL_SECONDS + 1
+    cl.post("/l/%s/aflever" % c_, data={"track": (io.BytesIO(wav), "x.wav")},
+            headers={"X-CSRF-Token": cl.token, "X-Requested-With": "fetch"}, content_type="multipart/form-data")
+    post(cl, "/l/%s/afslut" % c_)
+    return c_
+
+
+def wars_html(cl):
+    return cl.get("/tidligere").get_data(as_text=True)
+
+
+pc = client()
+guest_code = solo_round(pc, "Lucas")
+check("konto: gaesten ser sin runde i historikken", guest_code in wars_html(pc))
+r = post(pc, "/konto/ny", {"username": "lu", "password": "hemmelig-1", "password2": "hemmelig-1"})
+check("konto: for kort brugernavn afvises", "3–20 tegn" in " ".join(flashes(pc)))
+r = post(pc, "/konto/ny", {"username": "lucas", "password": "kort", "password2": "kort"})
+check("konto: for kort adgangskode afvises", "mindst 8" in " ".join(flashes(pc)))
+r = post(pc, "/konto/ny", {"username": "lucas", "password": "hemmelig-1", "password2": "hemmelig-2"})
+check("konto: forskellige adgangskoder afvises", "ikke ens" in " ".join(flashes(pc)))
+r = post(pc, "/konto/ny", {"username": "lucas", "password": "hemmelig-1", "password2": "hemmelig-1"})
+flashes(pc)
+row = database.connect().execute("SELECT * FROM users WHERE name = 'lucas'").fetchone()
+check("konto: oprettet, og adgangskoden er hashet", row is not None and "hemmelig" not in row["pw_hash"]
+      and row["pw_hash"].startswith(("scrypt:", "pbkdf2:")))
+check("konto: gaestens runde fra browseren kommer med paa kontoen", database.connect().execute(
+      "SELECT COUNT(*) FROM players WHERE user_id = ?", (row["id"],)).fetchone()[0] == 1)
+dup = client()
+post(dup, "/konto/ny", {"username": "LUCAS", "password": "hemmelig-1", "password2": "hemmelig-1"})
+check("konto: brugernavnet er unikt uden store/smaa", "er taget" in " ".join(flashes(dup)))
+
+account_code = solo_round(pc, "Lucas")
+laptop = client()
+post(laptop, "/konto/log-ind", {"username": "lucas", "password": "forkert-kode"})
+check("konto: forkert adgangskode", "Forkert brugernavn eller adgangskode" in " ".join(flashes(laptop)))
+post(laptop, "/konto/log-ind", {"username": "ingen-her", "password": "forkert-kode"})
+check("konto: ukendt navn giver samme besked", "Forkert brugernavn eller adgangskode" in " ".join(flashes(laptop)))
+r = post(laptop, "/konto/log-ind", {"username": "Lucas", "password": "hemmelig-1"})
+html = wars_html(laptop)
+check("konto: en anden enhed ser begge runder", r.status_code == 302 and guest_code in html and account_code in html)
+s, st = state(laptop, account_code)
+check("konto: den anden enhed er samme spiller i lobbyen", s == 200 and st["phase"] == "result"
+      and st["me"]["name"] == "Lucas", s)
+track_url = st["result"]["ranking"][0]["url"]
+check("konto: nummeret kan afspilles fra den anden enhed", laptop.get(track_url).status_code == 200)
+check("konto: forsiden har kontoens profil og menupunktet", 'data-account=' in laptop.get("/").get_data(as_text=True))
+r = laptop.post("/konto/profil", data={"name": "Lu", "avatar": "🎧", "color": "blaa"},
+                headers={"X-CSRF-Token": laptop.token, "X-Requested-With": "fetch"})
+row = database.connect().execute("SELECT nick, avatar, color FROM users WHERE name = 'lucas'").fetchone()
+check("konto: profilen gemmes paa kontoen", tuple(row) == ("Lu", "🎧", "blaa"), tuple(row))
+r = laptop.post("/konto/profil", data={"name": "Lu", "avatar": "<b>", "color": "url(x)"},
+                headers={"X-CSRF-Token": laptop.token, "X-Requested-With": "fetch"})
+row = database.connect().execute("SELECT avatar, color FROM users WHERE name = 'lucas'").fetchone()
+check("konto: kun avatarer og farver fra listen", tuple(row) == (None, None), tuple(row))
+
+# Oprydningen: en runde med konto gemmes, en uden slettes.
+stranger = client()
+stranger_code = solo_round(stranger, "Fremmed")
+clock[0] += core.KEEP_SECONDS + 60
+run_cleanup(stranger)
+codes_left = {r_[0] for r_ in database.connect().execute("SELECT code FROM lobbies")}
+check("konto: efter 7 dage er kontoens runder der stadig", {guest_code, account_code} <= codes_left, codes_left)
+check("konto: ... og en gaests runde er slettet", stranger_code not in codes_left)
+check("konto: ... og numrene kan stadig afspilles", laptop.get(track_url).status_code == 200)
+
+# Slet sit nummer.
+sid = track_url.rsplit("/", 1)[-1]
+other = client()
+r = post(other, "/tidligere/%s/spor/%s/slet" % (account_code, sid))
+check("konto: en fremmed kan ikke slette nummeret", r.status_code == 403)
+files_before = len(list(core.SUBS.iterdir()))
+post(laptop, "/tidligere/%s/spor/%s/slet" % (account_code, sid)); flashes(laptop)
+check("konto: eget nummer slettes - filen er vaek", len(list(core.SUBS.iterdir())) == files_before - 1
+      and laptop.get(track_url).status_code == 404)
+s, st = state(laptop, account_code)
+check("konto: resultatet viser nummeret som slettet", st["result"]["ranking"][0]["url"] is None)
+check("konto: historikken viser det som slettet", "Nummeret er slettet" in wars_html(laptop))
+
+# Slet en runde fra historikken: den forsvinder, og oprydningen tager den.
+post(pc, "/tidligere/%s/slet" % guest_code); flashes(pc)
+check("konto: runden er vaek fra historikken paa alle enheder", guest_code not in wars_html(pc)
+      and guest_code not in wars_html(laptop))
+check("konto: og man kan ikke laengere aabne den", state(laptop, guest_code)[0] == 403)
+run_cleanup(pc)
+codes_left = {r_[0] for r_ in database.connect().execute("SELECT code FROM lobbies")}
+check("konto: en glemt runde over 7 dage slettes ved oprydningen", guest_code not in codes_left
+      and account_code in codes_left, codes_left)
+
+# Log ud.
+post(laptop, "/konto/log-ud")
+check("konto: efter log ud ser browseren ikke kontoens runder", account_code not in wars_html(laptop)
+      and state(laptop, account_code)[0] == 403)
+post(laptop, "/konto/log-ind", {"username": "lucas", "password": "hemmelig-1"})
+check("konto: log ind igen", account_code in wars_html(laptop))
+post(pc, "/konto/log-ud-alle"); flashes(pc)
+check("konto: log ud alle steder rammer ogsaa den anden enhed", account_code not in wars_html(laptop)
+      and account_code not in wars_html(pc))
+
+# Ny adgangskode og slet konto.
+post(pc, "/konto/log-ind", {"username": "lucas", "password": "hemmelig-1"})
+post(pc, "/konto/adgangskode", {"old": "forkert", "password": "ny-kode-123", "password2": "ny-kode-123"})
+check("konto: ny adgangskode kraever den gamle", "forkert" in " ".join(flashes(pc)))
+post(pc, "/konto/adgangskode", {"old": "hemmelig-1", "password": "ny-kode-123", "password2": "ny-kode-123"})
+flashes(pc)
+check("konto: ny adgangskode - man er stadig logget ind", account_code in wars_html(pc))
+post(laptop, "/konto/log-ind", {"username": "lucas", "password": "hemmelig-1"}); flashes(laptop)
+check("konto: den gamle adgangskode virker ikke mere", account_code not in wars_html(laptop))
+post(pc, "/konto/slet", {"password": "forkert"})
+check("konto: sletning kraever adgangskoden", "ikke slettet" in " ".join(flashes(pc)))
+post(pc, "/konto/slet", {"password": "ny-kode-123"}); flashes(pc)
+c_ = database.connect()
+check("konto: slettet - og runderne har ikke laengere en konto", c_.execute(
+      "SELECT COUNT(*) FROM users").fetchone()[0] == 0 and c_.execute(
+      "SELECT COUNT(*) FROM players WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users)").fetchone()[0] == 0)
+run_cleanup(pc)
+check("konto: uden konto foelger runden den almindelige regel", account_code not in
+      {r_[0] for r_ in database.connect().execute("SELECT code FROM lobbies")})
+r = laptop.post("/konto/log-ind", data={"username": "x", "password": "y", "csrf": laptop.token})
+for _ in range(12):
+    r = post(laptop, "/konto/log-ind", {"username": "lucas", "password": "y"})
+check("konto: rate limit paa log ind", r.status_code == 429)
+check("konto: next-adresser ud af huset afvises", not accounts_mod._safe_next("//evil.com")
+      and not accounts_mod._safe_next("https://evil.com") and accounts_mod._safe_next("/tidligere"))
+c_.execute("DELETE FROM users"); c_.commit()
+
+
+# ---------- byt ----------
+def fetch_post(cl, url, **kw):
+    return cl.post(url, headers={"X-CSRF-Token": cl.token, "X-Requested-With": "fetch"}, **kw)
+
+
+def upload_to(cl, code_, blob=None):
+    return fetch_post(cl, "/l/%s/aflever" % code_, data={"track": (io.BytesIO(blob or wav), "x.wav")},
+                      content_type="multipart/form-data")
+
+
+def lobby_row(code_):
+    return database.connect().execute("SELECT * FROM lobbies WHERE code = ?", (code_,)).fetchone()
+
+
+bo = client()
+r = post(bo, "/ny", {"name": "Anna", "minutes": "5", "team_size": "3", "mode": "byt"})
+code_b = r.headers["Location"].rsplit("/", 1)[-1]
+bp1, bp2 = client(), client()
+post(bp1, "/join", {"code": code_b, "name": "Bo"}); post(bp2, "/join", {"code": code_b, "name": "Cia"})
+byters = {"Anna": bo, "Bo": bp1, "Cia": bp2}
+s, st = state(bo, code_b)
+check("byt: lobbyen er i byt-tilstand, og holdstoerrelsen gaelder ikke", st["mode"] == "byt"
+      and st["start_problem"] is None, st.get("start_problem"))
+post(bo, "/l/%s/start" % code_b)
+s, st = state(bo, code_b)
+check("byt: hjulet - alle drejer for sig", st["phase"] == "spin" and len(st["spin"]["order"]) == 3)
+clock[0] += core.SPIN_INTRO + 3 * (core.SPIN_SECONDS + core.SPIN_MS / 1000 + core.SPIN_REST) + 1
+first_song = {}
+parts1 = {}
+for n, cl in byters.items():
+    s, st = state(cl, code_b)
+    b = st["round"]["byt"]
+    first_song[n] = [t for t in st["round"]["teams"] if t["mine"]][0]["number"]
+    parts1[n] = b["part"]
+check("byt: reveal med emne og del", st["phase"] == "reveal" and b["turn"] == 1 and b["topic"]
+      and b["part"] in ("hook", "vers") and b["first"] is None, b)
+check("byt: baade hook og vers er givet ud", set(parts1.values()) == {"hook", "vers"}, parts1)
+clock[0] = lobby_row(code_b)["make_at"] + 30
+upload_to(bo, code_b); upload_to(bp1, code_b)                  # Cia afleverer ikke i tur 1
+s, st = state(bo, code_b)
+check("byt: tur 1 - 2 af 3 har afleveret", st["phase"] == "make" and len(st["make"]["delivered"]) == 2
+      and st["make"]["teams"] == 3, st.get("make"))
+anna_part1 = st["make"]["mine"]["url"]
+clock[0] = lobby_row(code_b)["deadline"] + core.EXTRA_SECONDS + core.GRACE_SECONDS + 1
+s, st = state(bo, code_b)
+check("byt: efter tur 1 byttes der - reveal af tur 2", st["phase"] == "reveal"
+      and st["round"]["byt"]["turn"] == 2, (st["phase"], st["round"].get("byt")))
+second_song, got_first = {}, {}
+for n, cl in byters.items():
+    s, st = state(cl, code_b)
+    b = st["round"]["byt"]
+    second_song[n] = [t for t in st["round"]["teams"] if t["mine"]][0]["number"]
+    got_first[n] = b["first"]
+    check("byt: %s faar den anden del end den der blev lavet" % n,
+          b["part"] != [parts1[m] for m in byters if first_song[m] == second_song[n]][0], b)
+check("byt: ingen faar sin egen sang", all(first_song[n] != second_song[n] for n in byters),
+      (first_song, second_song))
+check("byt: alle tre sange er givet videre", sorted(second_song.values()) == [1, 2, 3])
+cia_song_taker = [n for n in byters if second_song[n] == first_song["Cia"]][0]
+check("byt: sangen uden del 1 siger det", got_first[cia_song_taker]["url"] is None)
+anna_taker = [n for n in byters if second_song[n] == first_song["Anna"]][0]
+url1 = got_first[anna_taker]["url"]
+check("byt: den der fik Annas sang, kan hoere del 1", url1 == anna_part1
+      and byters[anna_taker].get(url1).status_code == 200)
+outsider = [n for n in byters if n not in ("Anna", anna_taker)][0]
+check("byt: de andre kan ikke hoere den endnu", byters[outsider].get(url1).status_code == 403)
+r = byters[anna_taker].get("/l/%s/beat?hent=1" % code_b)
+check("byt: beatet i tur 2 er sangens beat", r.status_code == 200)
+clock[0] = lobby_row(code_b)["make_at"] + 20
+for cl in byters.values():
+    upload_to(cl, code_b, wav24)
+clock[0] = lobby_row(code_b)["deadline"] + 1
+s, st = state(bo, code_b)
+check("byt: alle har afleveret tur 2 -> sangene, uden afstemning", st["phase"] == "result"
+      and len(st["result"]["songs"]) == 3, st["phase"])
+songs = {sg["number"]: sg for sg in st["result"]["songs"]}
+anna_song = songs[first_song["Anna"]]
+check("byt: en sang har to dele med hvem der lavede dem", [p_["by"] for p_ in anna_song["parts"]]
+      == ["Anna", anna_taker] and anna_song["parts"][0]["label"] != anna_song["parts"][1]["label"]
+      and all(p_["url"] for p_ in anna_song["parts"]), anna_song["parts"])
+cia_song = songs[first_song["Cia"]]
+check("byt: Cias manglende del staar som ikke afleveret - med hendes navn",
+      cia_song["parts"][0]["missing"] and cia_song["parts"][0]["by"] == "Cia", cia_song["parts"][0])
+check("byt: alle kan hoere alle dele bagefter", byters[outsider].get(url1).status_code == 200)
+html = wars_html(bo)
+check("byt: historikken viser sangene med emne", code_b in html and anna_song["topic"] in html
+      and "Slet din del" in html)
+sid1 = url1.rsplit("/", 1)[-1]
+r = post(byters[anna_taker], "/tidligere/%s/spor/%s/slet" % (code_b, sid1))
+check("byt: man kan ikke slette en andens del", "kun slette dit eget" in " ".join(flashes(byters[anna_taker]))
+      and bo.get(url1).status_code == 200)
+post(bo, "/tidligere/%s/spor/%s/slet" % (code_b, sid1)); flashes(bo)
+check("byt: man kan slette sin egen del", bo.get(url1).status_code == 404)
+r = post(bo, "/l/%s/ny-runde" % code_b)
+check("byt: ny runde er ogsaa byt", lobby_row(r.headers["Location"].rsplit("/", 1)[-1])["mode"] == "byt")
+
+# Byt alene: man laver selv begge dele.
+ab = client()
+r = post(ab, "/alene", {"name": "Ene", "minutes": "5", "mode": "byt"})
+code_ab = r.headers["Location"].rsplit("/", 1)[-1]
+clock[0] += core.SPIN_INTRO
+fetch_post(ab, "/l/%s/spin" % code_ab)
+clock[0] += core.SPIN_MS / 1000 + core.SPIN_REST + core.REVEAL_SECONDS + 1
+s, st = state(ab, code_ab)
+part_a = st["round"]["byt"]["part"]
+upload_to(ab, code_ab)
+post(ab, "/l/%s/afslut" % code_ab)
+s, st = state(ab, code_ab)
+check("byt alene: 'Jeg er færdig' i tur 1 -> tur 2 med sin egen sang",
+      st["phase"] == "reveal" and st["round"]["byt"]["turn"] == 2 and st["round"]["byt"]["first"]["url"]
+      and st["round"]["byt"]["part"] != part_a, st["round"].get("byt"))
+clock[0] = lobby_row(code_ab)["make_at"] + 5
+upload_to(ab, code_ab, wav24)
+post(ab, "/l/%s/afslut" % code_ab)
+s, st = state(ab, code_ab)
+check("byt alene: faerdig - en sang med begge dele", st["phase"] == "result"
+      and len(st["result"]["songs"]) == 1 and [p_["by"] for p_ in st["result"]["songs"][0]["parts"]] == ["Ene", "Ene"],
+      st["phase"])
+
+# ---------- dagens udfordring ----------
+import daily as daily_mod  # noqa: E402
+anon_d = client()
+html = anon_d.get("/dagens").get_data(as_text=True)
+check("dagens: kan ses uden konto, men kraever konto for at vaere med", "kræver en konto" in html)
+da, db_ = client(), client()
+post(da, "/konto/ny", {"username": "dagA", "password": "hemmelig-1", "password2": "hemmelig-1"}); flashes(da)
+post(db_, "/konto/ny", {"username": "dagB", "password": "hemmelig-1", "password2": "hemmelig-1"}); flashes(db_)
+html = da.get("/dagens").get_data(as_text=True)
+ch = database.connect().execute("SELECT * FROM daily").fetchone()
+check("dagens: dagens beat og emne er trukket", ch is not None and ch["topic"] in core.TOPICS
+      and ch["topic"] in html and ch["day"] == daily_mod.today().isoformat())
+check("dagens: beatet kan hentes med konto", da.get("/dagens/beat?hent=1").status_code == 200
+      and anon_d.get("/dagens/beat").status_code == 403)
+r = post(anon_d, "/dagens/aflever", {"track": (io.BytesIO(wav), "x.wav")}, content_type="multipart/form-data")
+check("dagens: uden konto kan man ikke aflevere", "Log ind" in " ".join(flashes(anon_d)))
+post(da, "/dagens/aflever", {"track": (io.BytesIO(wav), "x.wav")}, content_type="multipart/form-data"); flashes(da)
+ea = database.connect().execute("SELECT * FROM daily_entries WHERE user_id = (SELECT id FROM users WHERE name='dagA')").fetchone()
+check("dagens: aflevering gemt i sin egen mappe", ea is not None and (core.DAILY / ea["file"]).is_file())
+check("dagens: B kan ikke hoere A foer B selv har afleveret", db_.get("/dagens/spor/" + ea["id"]).status_code == 403
+      and "Aflever dit eget først" in db_.get("/dagens").get_data(as_text=True))
+r = db_.post("/dagens/stem", json={"entry": ea["id"], "flames": 4},
+             headers={"X-CSRF-Token": db_.token, "X-Requested-With": "fetch"})
+check("dagens: ... og kan ikke stemme", r.status_code == 403)
+post(db_, "/dagens/aflever", {"track": (io.BytesIO(wav24), "x.wav")}, content_type="multipart/form-data"); flashes(db_)
+check("dagens: efter sin egen aflevering kan B hoere A", db_.get("/dagens/spor/" + ea["id"]).status_code == 200)
+r = db_.post("/dagens/stem", json={"entry": ea["id"], "flames": 4},
+             headers={"X-CSRF-Token": db_.token, "X-Requested-With": "fetch"})
+eb = database.connect().execute("SELECT * FROM daily_entries WHERE user_id = (SELECT id FROM users WHERE name='dagB')").fetchone()
+r2 = db_.post("/dagens/stem", json={"entry": eb["id"], "flames": 5},
+              headers={"X-CSRF-Token": db_.token, "X-Requested-With": "fetch"})
+check("dagens: flammer til de andre, ikke til sig selv", r.status_code == 200 and r2.status_code == 403)
+html = da.get("/dagens").get_data(as_text=True)
+check("dagens: A ser sit nummer med 4 flammer", "4,0 flammer" in html)
+post(da, "/dagens/aflever", {"track": (io.BytesIO(wav24), "y.wav")}, content_type="multipart/form-data"); flashes(da)
+ea2 = database.connect().execute("SELECT * FROM daily_entries WHERE user_id = (SELECT id FROM users WHERE name='dagA')").fetchone()
+check("dagens: et nyt upload erstatter - den gamle fil er vaek", ea2["id"] != ea["id"]
+      and not (core.DAILY / ea["file"]).exists() and (core.DAILY / ea2["file"]).is_file())
+yesterday = ch["day"]
+clock[0] += 86400
+run_cleanup(da)
+check("dagens: oprydningen roerer ikke dagens numre", (core.DAILY / ea2["file"]).is_file())
+dc = client()
+post(dc, "/konto/ny", {"username": "dagC", "password": "hemmelig-1", "password2": "hemmelig-1"}); flashes(dc)
+html = dc.get("/dagens").get_data(as_text=True)
+check("dagens: naeste dag er der en ny udfordring", database.connect().execute("SELECT COUNT(*) FROM daily").fetchone()[0] == 2
+      and yesterday in html)
+check("dagens: en afsluttet dag kan hoeres af alle med konto", dc.get("/dagens/spor/" + ea2["id"]).status_code == 200
+      and "dagA" in dc.get("/dagens/" + yesterday).get_data(as_text=True))
+r = post(da, "/dagens/aflever", {"track": (io.BytesIO(wav), "x.wav")}, content_type="multipart/form-data"); flashes(da)
+check("dagens: gaarsdagens nummer staar der stadig efter dagens aflevering", database.connect().execute(
+      "SELECT COUNT(*) FROM daily_entries WHERE user_id = (SELECT id FROM users WHERE name='dagA')").fetchone()[0] == 2)
+post(dc, "/dagens/spor/%s/slet" % ea2["id"])
+check("dagens: man kan ikke slette en andens", (core.DAILY / ea2["file"]).is_file())
+post(da, "/dagens/spor/%s/slet" % ea2["id"]); flashes(da)
+check("dagens: man kan slette sit eget", not (core.DAILY / ea2["file"]).exists())
+check("dagens: ugyldig dato giver 404", da.get("/dagens/2026-13-45").status_code == 404
+      and da.get("/dagens/../../etc").status_code == 404)
+post(db_, "/konto/slet", {"password": "hemmelig-1"}); flashes(db_)
+check("dagens: en slettet konto tager sine numre med", not (core.DAILY / eb["file"]).exists()
+      and database.connect().execute("SELECT COUNT(*) FROM daily_entries WHERE id = ?", (eb["id"],)).fetchone()[0] == 0)
 
 # ---------- beats fra YouTube ----------
 import youtube  # noqa: E402

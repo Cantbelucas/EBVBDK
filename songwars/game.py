@@ -18,6 +18,13 @@ ingen timer i klienten der bestemmer noget - fristen haandhaeves her.
 
 Her er ogsaa hjulet, holdene, pladserne, stillingen over flere runder og
 det /state sender til klienten. Ruterne ligger i app.py.
+
+Byt-tilstanden (lobbies.mode = 'byt') bruger de samme faser to gange:
+hjulet giver hver spiller et beat, et emne og en del (hooket eller
+verset). Tur 1: lav din del. Saa byttes der (swap): hver sang gaar videre
+til en anden, der faar et nyt hold (teams.turn = 2) med samme beat og
+emne og laver resten. Efter tur 2 er runden slut - ingen afstemning, alle
+sangene afsloeres.
 """
 
 import secrets
@@ -28,8 +35,9 @@ from core import LISTEN_GAP, LISTEN_INTRO, LISTEN_MAX, VOTE_AFTER_SECONDS, clock
 
 from core import (
     CODE_ALPHABET, CODE_LEN, EXTRA_SECONDS, GRACE_SECONDS, LOBBY_SECONDS,
-    MAX_UPLOAD, ONLINE_SECONDS, PLACE_POINTS, REVEAL_SECONDS, SPIN_INTRO,
-    SPIN_MS, SPIN_REST, SPIN_SECONDS, ms, now,
+    MAX_UPLOAD, ONLINE_SECONDS, OTHER_PART, PARTS, PLACE_POINTS, REVEAL_SECONDS,
+    SPIN_INTRO, SPIN_MS, SPIN_REST, SPIN_SECONDS, SWAP_REVEAL_SECONDS, TOPICS,
+    ms, now,
 )
 from database import db
 
@@ -62,8 +70,12 @@ def closes_at(lobby):
 
 
 def all_delivered(conn, lid):
-    teams = conn.execute("SELECT COUNT(*) FROM teams WHERE lobby_id = ?", (lid,)).fetchone()[0]
-    subs = conn.execute("SELECT COUNT(*) FROM submissions WHERE lobby_id = ?", (lid,)).fetchone()[0]
+    """Har alle hold i den tur der koerer nu, afleveret? (Kun byt har to ture.)"""
+    turn = conn.execute("SELECT turn FROM lobbies WHERE id = ?", (lid,)).fetchone()[0]
+    teams = conn.execute("SELECT COUNT(*) FROM teams WHERE lobby_id = ? AND turn = ?",
+                         (lid, turn)).fetchone()[0]
+    subs = conn.execute("SELECT COUNT(*) FROM submissions s JOIN teams t ON t.id = s.team_id"
+                        " WHERE s.lobby_id = ? AND t.turn = ?", (lid, turn)).fetchone()[0]
     return teams > 0 and subs >= teams
 
 
@@ -93,7 +105,7 @@ def advance(lobby):
                                   or (t >= lobby["deadline"] and all_delivered(conn, lid))):
         # Afleveringen lukker naar den ekstra tid er gaaet - eller med det
         # samme naar tiden er gaaet, hvis alle hold allerede har afleveret.
-        open_voting(conn, lid, t)
+        close_turn(conn, lid, t)
 
     elif status == "spinning" and lobby["turn_at"] is not None \
             and t >= lobby["turn_at"] + SPIN_SECONDS:
@@ -184,6 +196,61 @@ def spin(conn, lid, at, by=None, team_id=None):
     conn.execute("UPDATE lobbies SET turn_at = ? WHERE id = ?", (still, lid))
     conn.commit()
     return still
+
+
+def close_turn(conn, lid, t):
+    """Afleveringen lukker. Almindelig runde: til afstemningen. Byt: efter
+    tur 1 byttes sangene, efter tur 2 er runden slut."""
+    lobby = conn.execute("SELECT * FROM lobbies WHERE id = ?", (lid,)).fetchone()
+    if lobby["mode"] != "byt":
+        open_voting(conn, lid, t)
+    elif lobby["turn"] == 1:
+        swap(conn, lobby, t)
+    else:
+        won = conn.execute("UPDATE lobbies SET status = 'done', voting_at = ?, done_at = ?"
+                           " WHERE id = ? AND status = 'running' AND turn = 2", (t, t, lid)).rowcount
+        if won:
+            # Sangene vises i nummerorden - position bruges af lyt sammen.
+            for i, r in enumerate(conn.execute(
+                    "SELECT s.id FROM submissions s JOIN teams tm ON tm.id = s.team_id"
+                    " WHERE s.lobby_id = ? ORDER BY tm.number, tm.turn", (lid,)).fetchall(), start=1):
+                conn.execute("UPDATE submissions SET position = ? WHERE id = ?", (i, r["id"]))
+        conn.commit()
+
+
+def swap(conn, lobby, t):
+    """Byt: hver sang gaar videre til en anden spiller. Spillerne stilles op
+    i en tilfaeldig raekke, og hver faar sangen fra den foer sig - saa ingen
+    faar sin egen, naar der er mindst to. Alene faar man sin egen sang
+    tilbage og laver resten selv. Kun en forespoergsel vinder den."""
+    lid = lobby["id"]
+    make_at = t + SWAP_REVEAL_SECONDS
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    won = conn.execute(
+        "UPDATE lobbies SET turn = 2, make_at = ?, deadline = ? WHERE id = ? AND status = 'running' AND turn = 1",
+        (make_at, make_at + lobby["minutes"] * 60, lid)).rowcount
+    if not won:
+        conn.rollback()
+        return
+    firsts = conn.execute("SELECT * FROM teams WHERE lobby_id = ? AND turn = 1", (lid,)).fetchall()
+    maker = {}
+    for p in conn.execute("SELECT id, team_id FROM players WHERE lobby_id = ? AND team_id IS NOT NULL", (lid,)):
+        maker.setdefault(p["team_id"], p["id"])
+    order = [tm for tm in firsts if tm["id"] in maker]
+    secrets.SystemRandom().shuffle(order)
+    for i, own in enumerate(order):
+        song = order[i - 1]                           # sangen fra den foer en i raekken
+        tid = conn.execute(
+            "INSERT INTO teams (lobby_id, number, spin_order, genre_id, genre_name, beat_id, beat_title,"
+            " spun_at, spun_by, turn, topic, part, maker) VALUES (?,?,?,?,?,?,?,?,?,2,?,?,?)",
+            (lid, song["number"], song["spin_order"], song["genre_id"], song["genre_name"], song["beat_id"],
+             song["beat_title"], t, None, song["topic"], OTHER_PART.get(song["part"], "vers"),
+             maker[own["id"]])).lastrowid
+        conn.execute("UPDATE teams SET maker = ? WHERE id = ?", (maker[own["id"]], own["id"]))
+        conn.execute("UPDATE players SET team_id = ? WHERE id = ?", (tid, maker[own["id"]]))
+    conn.commit()
 
 
 def open_voting(conn, lid, t):
@@ -321,7 +388,8 @@ def make_teams(player_ids, size):
 def begin_round(conn, lobby, players, practice=False):
     """Runden gaar i gang: holdene trækkes, og hjulet venter paa foerste
     tur. Kun en forespoergsel vinder den (dobbeltklik). Returnerer om den
-    vandt."""
+    vandt. Byt: alle spiller for sig, og hver sang faar et emne og en del
+    (halvdelen starter med hooket, halvdelen med verset)."""
     t = now()
     won = conn.execute(
         "UPDATE lobbies SET status = 'spinning', started_at = ?, turn_at = ?, practice = ?"
@@ -330,13 +398,21 @@ def begin_round(conn, lobby, players, practice=False):
     if not won:
         conn.rollback()
         return False
-    teams = make_teams([p["id"] for p in players], 1 if practice else lobby["team_size"])
+    byt = lobby["mode"] == "byt"
+    teams = make_teams([p["id"] for p in players], 1 if practice or byt else lobby["team_size"])
+    rng = secrets.SystemRandom()
     # Hvem der drejer hjulet foerst, er trukket for sig - ikke holdnumrene.
     order = list(range(1, len(teams) + 1))
-    secrets.SystemRandom().shuffle(order)
+    rng.shuffle(order)
+    topics = rng.sample(TOPICS, min(len(teams), len(TOPICS)))
+    parts = [("hook", "vers")[i % 2] for i in range(len(teams))]
+    rng.shuffle(parts)
     for number, members in enumerate(teams, 1):
-        tid = conn.execute("INSERT INTO teams (lobby_id, number, spin_order) VALUES (?, ?, ?)",
-                           (lobby["id"], number, order[number - 1])).lastrowid
+        tid = conn.execute(
+            "INSERT INTO teams (lobby_id, number, spin_order, topic, part) VALUES (?, ?, ?, ?, ?)",
+            (lobby["id"], number, order[number - 1],
+             topics[(number - 1) % len(topics)] if byt else "",
+             parts[number - 1] if byt else "")).lastrowid
         conn.executemany("UPDATE players SET team_id = ? WHERE id = ?", [(tid, pid) for pid in members])
     conn.commit()
     return True
@@ -345,7 +421,8 @@ def begin_round(conn, lobby, players, practice=False):
 def start_problem(conn, lobby, players, practice=False):
     """Hvorfor runden ikke kan starte endnu, eller None. I singleplayer
     (practice) er man alene - og der skal heller ikke vaere andre."""
-    size = lobby["team_size"]
+    byt = lobby["mode"] == "byt"
+    size = 1 if byt else lobby["team_size"]
     need = 2 * size
     if practice:
         if len(players) != 1:
@@ -358,14 +435,15 @@ def start_problem(conn, lobby, players, practice=False):
     if not available:
         return "Der er ingen beats endnu. En admin skal lægge nogle op."
     teams = 1 if practice else max(1, len(players) // size)
-    if teams > len(available):
-        return ("Der bliver {0} hold, men der er kun {1} genrer med beats — og alle skal have "
+    if teams > len(available) and not byt:
+        return ("Der bliver {0} hold, men der er kun {1} genrer med beats, og alle skal have "
                 "hver sin. En admin kan lægge beats op i flere genrer, eller I kan spille på "
                 "større hold.".format(teams, len(available)))
     left = lobby["created_at"] + LOBBY_SECONDS - now()
     spinning = SPIN_INTRO + teams * (SPIN_SECONDS + SPIN_MS / 1000 + SPIN_REST)
-    if left < spinning + REVEAL_SECONDS + lobby["minutes"] * 60 + 15 * 60:
-        return ("Lobbyen udløber om {0} min. — der er ikke tid til en runde på {1} min. "
+    turns = 2 if byt else 1
+    if left < spinning + REVEAL_SECONDS + turns * (lobby["minutes"] * 60 + EXTRA_SECONDS) + 15 * 60:
+        return ("Lobbyen udløber om {0} min., så der er ikke tid til en runde på {1} min. "
                 "Lav en ny lobby.".format(max(0, int(left // 60)), lobby["minutes"]))
     return None
 
@@ -395,6 +473,7 @@ def state_for(conn, lobby, me, t, screen=False):
         "settings": {"minutes": lobby["minutes"], "team_size": lobby["team_size"]},
         "round_no": lobby["round_no"],
         "practice": bool(lobby["practice"]),
+        "mode": lobby["mode"],
         "players": [{
             "id": p["id"], "name": p["name"],
             "owner": p["id"] == lobby["owner_id"],
@@ -437,8 +516,11 @@ def state_for(conn, lobby, me, t, screen=False):
         "minutes": lobby["minutes"],
         "teams": [{"number": n, "members": members.get(n, []), "genre": genre_of[n][0],
                    "mine": n == teams.get(my_team)} for n in sorted(set(teams.values()))],
-        "solo": lobby["team_size"] == 1,
+        "solo": lobby["team_size"] == 1 or lobby["mode"] == "byt",
     }
+    byt = lobby["mode"] == "byt"
+    if byt:
+        state["round"]["byt"] = byt_info(conn, lobby, mine_row, phase)
 
     if phase == "spin":
         on_turn = team_on_turn(conn, lid)
@@ -467,9 +549,12 @@ def state_for(conn, lobby, me, t, screen=False):
 
     if phase in ("reveal", "make", "extra"):
         mine = next((s for s in subs if s["team_id"] == my_team), None)
+        now_teams = teams
+        if byt:                                       # kun turen der koerer nu
+            now_teams = {r["id"]: r["number"] for r in rows.values() if r["turn"] == lobby["turn"]}
         state["make"] = {
-            "delivered": sorted(teams[s["team_id"]] for s in subs),
-            "teams": len(teams),
+            "delivered": sorted(now_teams[s["team_id"]] for s in subs if s["team_id"] in now_teams),
+            "teams": len(now_teams),
             "mine": None if mine is None else {
                 "at": ms(mine["uploaded_at"]), "by": mine["by_name"],
                 "seconds": round(mine["seconds"], 1), "size": mine["size"],
@@ -507,6 +592,16 @@ def state_for(conn, lobby, me, t, screen=False):
         }
         return state
 
+    if byt:
+        # Byt: ingen afstemning og ingen pladser - alle sangene, del for del.
+        state["result"] = {"songs": byt_songs(conn, lobby, me), "ranking": [], "missing": [], "stats": []}
+        state["series"] = None
+        child = conn.execute("SELECT code FROM lobbies WHERE parent_id = ?", (lid,)).fetchone()
+        state["next"] = ({"code": child["code"],
+                          "url": url_for("screen_page" if screen else "lobby_page", code=child["code"])}
+                         if child else None)
+        return state
+
     # Resultat. Navnene kommer frem.
     places = team_places(conn, lid)
     ranked = []
@@ -523,7 +618,7 @@ def state_for(conn, lobby, me, t, screen=False):
             "votes": n,
             "place": place,
             "seconds": round(s["seconds"], 1),
-            "url": url_for("track_file", code=lobby["code"], sid=s["id"]),
+            "url": url_for("track_file", code=lobby["code"], sid=s["id"]) if s["file"] else None,
             "mine": s["team_id"] == my_team,
         })
     ranked.sort(key=lambda r: (r["average"] is None, -(r["average"] or 0), -r["votes"]))
@@ -544,6 +639,72 @@ def state_for(conn, lobby, me, t, screen=False):
                       "url": url_for("screen_page" if screen else "lobby_page", code=child["code"])}
                      if child else None)
     return state
+
+
+def byt_info(conn, lobby, team, phase):
+    """Byt: turen, emnet og ens del - og i tur 2 den del, man har faaet."""
+    info = {"turn": lobby["turn"], "topic": team["topic"] if team else "",
+            "part": team["part"] if team else "", "first": None}
+    if team is not None:
+        info["part_label"] = PARTS.get(team["part"], "")
+        info["other_label"] = PARTS.get(OTHER_PART.get(team["part"], ""), "")
+    if team is not None and lobby["turn"] == 2 and phase in ("reveal", "make", "extra"):
+        sub = conn.execute(
+            "SELECT s.* FROM submissions s JOIN teams t ON t.id = s.team_id"
+            " WHERE t.lobby_id = ? AND t.turn = 1 AND t.number = ?", (lobby["id"], team["number"])).fetchone()
+        first = conn.execute("SELECT part FROM teams WHERE lobby_id = ? AND turn = 1 AND number = ?",
+                             (lobby["id"], team["number"])).fetchone()
+        info["first"] = {
+            "label": PARTS.get(first["part"] if first else "", ""),
+            # Hvem der lavede den, afsloeres foerst til sidst - som i Gartic Phone.
+            "url": url_for("track_file", code=lobby["code"], sid=sub["id"]) if sub and sub["file"] else None,
+            "seconds": round(sub["seconds"], 1) if sub else None,
+        }
+    return info
+
+
+def byt_songs(conn, lobby, me):
+    """Sangene i en byt-runde: for hver sang beatet, emnet og de to dele med
+    hvem der lavede dem. Ogsaa til "Tidligere wars"."""
+    lid = lobby["id"]
+    who = {}
+    for p in conn.execute("SELECT * FROM players WHERE lobby_id = ?", (lid,)):
+        who[p["id"]] = {"name": p["name"], "avatar": p["avatar"], "color": p["color"]}
+    # Hvem lavede hvad: teams.maker (sat ved byttet). Er runden ikke naaet
+    # dertil, er det den der staar paa holdet.
+    makers = {}
+    for p in conn.execute("SELECT id, team_id FROM players WHERE lobby_id = ? AND team_id IS NOT NULL", (lid,)):
+        makers[p["team_id"]] = p["id"]
+    subs = {r["team_id"]: r for r in conn.execute("SELECT * FROM submissions WHERE lobby_id = ?", (lid,))}
+    teams = conn.execute("SELECT * FROM teams WHERE lobby_id = ? ORDER BY number, turn", (lid,)).fetchall()
+    second_of = {t["number"]: t for t in teams if t["turn"] == 2}
+    songs = []
+    for t in teams:
+        if t["turn"] != 1:
+            continue
+        song = {"number": t["number"], "genre": t["genre_name"], "beat": t["beat_title"],
+                "topic": t["topic"], "parts": [], "mine": False}
+        for part_team in (t, second_of.get(t["number"])):
+            if part_team is None:
+                continue
+            sub = subs.get(part_team["id"])
+            pid = part_team["maker"] or makers.get(part_team["id"]) or (sub["player_id"] if sub else None)
+            mine = pid == me["id"]
+            song["mine"] = song["mine"] or mine
+            song["parts"].append({
+                "turn": part_team["turn"],
+                "label": PARTS.get(part_team["part"], ""),
+                "by": who.get(pid, {}).get("name") or "Ukendt",
+                "face": who.get(pid),
+                "id": sub["id"] if sub else None,
+                "url": url_for("track_file", code=lobby["code"], sid=sub["id"]) if sub and sub["file"] else None,
+                "seconds": round(sub["seconds"], 1) if sub else None,
+                "missing": sub is None,
+                "removed": bool(sub) and not sub["file"],
+                "mine": mine,
+            })
+        songs.append(song)
+    return songs
 
 
 def practice_stats(lobby, subs):
@@ -699,8 +860,13 @@ def practice_summary(conn, lobby):
 
 def war_summary(conn, lobby, me):
     """En faerdig runde til "Tidligere wars": alle numrene med hvem, genre,
-    plads og flammer - bedste foerst."""
+    plads og flammer - bedste foerst. Byt: sangene, del for del."""
     lid = lobby["id"]
+    if lobby["mode"] == "byt":
+        return {"code": lobby["code"], "at": lobby["started_at"] or lobby["created_at"],
+                "round_no": lobby["round_no"] or 1, "practice": bool(lobby["practice"]),
+                "solo": True, "minutes": lobby["minutes"], "rows": [], "byt": True,
+                "songs": byt_songs(conn, lobby, me)}
     solo = lobby["team_size"] == 1
     teams = {r["id"]: r for r in conn.execute("SELECT * FROM teams WHERE lobby_id = ?", (lid,))}
     members = {}
@@ -723,7 +889,9 @@ def war_summary(conn, lobby, me):
             "votes": votes,
             "place": place,
             "seconds": round(s["seconds"], 1),
-            "url": url_for("track_file", code=lobby["code"], sid=s["id"]),
+            "id": s["id"],
+            "removed": not s["file"],
+            "url": url_for("track_file", code=lobby["code"], sid=s["id"]) if s["file"] else None,
             "mine": s["team_id"] == me["team_id"],
         })
     rows.sort(key=lambda r: (r["place"] is None, r["place"] or 0, -(r["average"] or 0)))
@@ -737,6 +905,7 @@ def war_summary(conn, lobby, me):
         "solo": solo,
         "minutes": lobby["minutes"],
         "rows": rows,
+        "byt": False,
     }
 
 

@@ -124,7 +124,7 @@
 <a class="skip" href="#main">Spring til indhold</a>
 
 <header class="top">
-  <a class="wordmark" href="{{ url_for('home') }}" aria-label="Songwars — forsiden">
+  <a class="wordmark" href="{{ url_for('home') }}" aria-label="Songwars, til forsiden">
     <span class="flame" aria-hidden="true"></span><span>songwars</span>
   </a>
   <div class="top__right">
@@ -139,10 +139,15 @@
   </div>
 </header>
 
-{% with messages = get_flashed_messages() %}
+{# Beskeder fra serveren. common.js goer dem til toasts: en fejl rykker sig
+   og bliver staaende, resten faar et flueben og forsvinder selv. #}
+{% with messages = get_flashed_messages(with_categories=true) %}
   {% if messages %}
-    <div class="flash" role="status">
-      {% for m in messages %}<p>{{ m }}</p>{% endfor %}
+    <div class="flash">
+      {% for cat, m in messages %}
+        <p class="toast{% if cat == 'error' %} toast--error{% endif %}"
+           role="{{ 'alert' if cat == 'error' else 'status' }}"><span class="toast__text">{{ m }}</span></p>
+      {% endfor %}
     </div>
   {% endif %}
 {% endwith %}
