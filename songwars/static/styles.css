@@ -201,12 +201,35 @@ strong, b { font-weight: 600; }
   color: var(--text);
   margin-bottom: var(--s4);
 }
-/* I et panel: en tynd linje under titlen, der falmer ud mod hoejre. */
+/* I et panel: titlen sidder paa et stykke gaffatape over kanten. */
 .card > .card__title,
-.card > form > .card__title {
-  padding-bottom: var(--s3);
-  background: linear-gradient(90deg, rgba(236, 226, 210, 0.28), transparent 75%) left bottom / 100% 1px no-repeat;
+.card > form > .card__title,
+.solo-door__text > .card__title,
+.screen-attach__text > .card__title {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: calc(-1 * var(--card-pad) - 14px);
+  padding: 5px 16px 6px;
+  background: var(--tape);
+  color: var(--accent-ink);
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 19px;
+  text-transform: lowercase;
+  transform: rotate(-1.6deg);
+  transform-origin: left center;
+  clip-path: polygon(3px 0, 100% 2px, calc(100% - 4px) 100%, 0 calc(100% - 2px));
 }
+/* Hver anden tape haelder den anden vej. */
+.card:nth-child(even) > .card__title,
+.card:nth-child(even) > form > .card__title { transform: rotate(1.2deg); }
+
+/* Tapens farver. */
+.card.door:first-child, .card.war { --tape: var(--accent); }
+.card.door:last-child, .card.daily { --tape: var(--flame); }
+.card.solo-door { --tape: #a3c48f; }
+.card.screen-attach, .card.account { --tape: #8fb3dc; }
+.card.account__danger { --tape: var(--bad); }
 
 /* ---------- Titlerne kommer frem af taagen ----------
    common.js deler titlen op i bogstaver (.ch) med hvert sit nummer (--i).
@@ -295,45 +318,31 @@ strong, b { font-weight: 600; }
 }
 .wrap--wide { max-width: 1100px; }
 
-/* Panelerne: menuplader med skraa hjoerner oeverst til venstre og nederst
-   til hoejre, som i en spilmenu. Kanten (::before) er lys foroven og
-   falmer nedad; i det oeverste hjoerne sidder et hak i panelets farve
-   (--tint). Fyldet (::after) er halvgennemsigtigt, saa byen anes bagved.
-   Pseudo-elementerne ligger bag indholdet, saa intet bliver klippet. */
+/* Panelerne: moerke plader uden kant, med titlen paa et stykke gaffatape,
+   der stikker op over kanten - i logoets skrift. Tapens farve (--tape)
+   skifter fra panel til panel. Fyldet ligger i ::after bag indholdet, saa
+   byen anes bagved. */
 .card {
   --tint: var(--line);
-  --cut: 18px;
+  --tape: #e2dccf;                          /* creme malertape, med mindre andet */
+  --card-pad: var(--s5);
   position: relative;
   isolation: isolate;
-  padding: var(--s5);
+  padding: var(--card-pad);
   animation: surface 600ms var(--ease) both;
 }
-.card::before,
 .card::after {
   content: "";
   position: absolute;
-  pointer-events: none;
-}
-.card::before {
   inset: 0;
-  z-index: -2;
-  background:
-    linear-gradient(135deg, var(--tint) 0 calc((var(--cut) + 9px) * 0.7071), transparent 0),
-    linear-gradient(180deg, rgba(236, 226, 210, 0.34), rgba(236, 226, 210, 0.1) 40%, rgba(236, 226, 210, 0.16));
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-}
-.card::after {
-  inset: 1px;
   z-index: -1;
-  --c2: calc(var(--cut) + 4px);
-  background:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
-    var(--panel);
+  pointer-events: none;
+  background: rgba(20, 19, 21, 0.74);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
-  clip-path: polygon(var(--c2) 0, 100% 0, 100% calc(100% - var(--cut) + 0.6px), calc(100% - var(--cut) + 0.6px) 100%, 0 100%, 0 var(--c2));
 }
-.card + .card { margin-top: var(--s5); }
+.card + .card { margin-top: var(--s6); }
 .narrow { max-width: 440px; margin: var(--s6) auto 0; }
 
 @keyframes surface {
@@ -412,11 +421,10 @@ strong, b { font-weight: 600; }
   height: var(--ctl-h);
   padding: 0 var(--s3);
   border: 0;
-  border-bottom: 2px solid rgba(236, 226, 210, 0.2);
+  border-bottom: 2px solid rgba(236, 226, 210, 0.14);
   border-radius: 0;
-  background: rgba(6, 6, 8, 0.62);
+  background: rgba(6, 6, 8, 0.4);
   box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.5);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
   color: var(--text);
   font-size: var(--fs-body);               /* under 16 px zoomer iOS ind */
   transition: border-color var(--t) var(--ease), background-color var(--t) var(--ease);
@@ -425,7 +433,7 @@ strong, b { font-weight: 600; }
 .input:focus {
   outline: none;
   border-bottom-color: var(--accent);
-  background: linear-gradient(0deg, rgba(244, 212, 58, 0.09), rgba(244, 212, 58, 0) 60%), rgba(6, 6, 8, 0.7);
+  background: linear-gradient(0deg, rgba(244, 212, 58, 0.09), rgba(244, 212, 58, 0) 60%), rgba(6, 6, 8, 0.5);
 }
 .input:focus-visible { outline: none; }
 input[type="file"].input { height: auto; min-height: var(--ctl-h); padding: var(--s1) var(--s3) var(--s1) var(--s1); }
@@ -511,17 +519,6 @@ select.input {
   cursor: not-allowed;
 }
 
-/* De glansede knapper faar de samme skraa hjoerner som panelerne. */
-.btn:not(.btn--quiet) {
-  border-radius: 0;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-}
-/* Fokus: rammen ville blive klippet af hjoernerne, saa den tegnes indeni. */
-.btn:not(.btn--quiet):focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--accent-ink);
-}
-.btn--small:not(.btn--quiet) { clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
 .btn--go {
   background: linear-gradient(180deg, #fbe788 0%, #f4d43a 50%, #e1bd20 51%, #caa616 100%);
   color: var(--accent-ink);
@@ -546,13 +543,57 @@ select.input {
   color: var(--accent-ink);
   text-shadow: none;
 }
+/* ---------- Knapperne er stykker gaffatape ----------
+   Flad tape med flossede ender, der haelder en anelse, og teksten i logoets
+   kursive skrift. Gul tape til det vigtigste (--go), creme til resten.
+   Tapens farve staar i --btn-tape, saa modifikatorerne kun skifter den. */
+.btn:not(.btn--quiet) {
+  --btn-tape: #e2dccf;
+  height: 46px;
+  border: 0;
+  border-radius: 0;
+  background: var(--btn-tape);
+  box-shadow: none;
+  color: var(--accent-ink);
+  text-shadow: none;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 17px;
+  text-transform: lowercase;
+  clip-path: polygon(0 3px, 2% 0, 50% 2px, 98% 0, 100% 4px, 99% 50%, 100% 96%, 97% 100%, 50% 98%, 2% 100%, 0 97%, 1% 50%);
+  transform: rotate(-0.6deg);
+  transition: transform var(--t) var(--ease), filter var(--t) var(--ease), background-color var(--t) var(--ease);
+}
+.btn--go:not(.btn--quiet) { --btn-tape: var(--accent); }
+.btn.is-done:not(.btn--quiet), .btn.is-done:not(.btn--quiet):hover { --btn-tape: var(--good); background: var(--btn-tape); }
+.btn:not(.btn--quiet):hover {
+  filter: brightness(1.07);
+  box-shadow: none;
+  transform: rotate(0deg) translateY(-1px);
+}
+.btn:not(.btn--quiet):active { filter: brightness(0.94); box-shadow: none; transform: rotate(0deg) translateY(1px); }
+.btn--danger:not(.btn--quiet):hover { background: var(--bad); }
+/* Fokus: rammen ville blive klippet af de flossede ender, saa den tegnes indeni. */
+.btn:not(.btn--quiet):focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-ink), inset 0 0 0 4px var(--btn-tape); }
+/* Deaktiveret: falmet tape, der ligger fladt. */
+.btn:not(.btn--quiet):disabled,
+.btn:not(.btn--quiet):disabled:hover,
+.btn:not(.btn--quiet):disabled:active {
+  background: rgba(226, 220, 207, 0.18);
+  color: var(--faint);
+  transform: none;
+  filter: none;
+}
+.btn--small:not(.btn--quiet) { height: 30px; font-size: 13px; }
+.spin__btn.btn { height: 50px; font-size: 20px; }
+
 .copy-spare { max-width: 360px; text-align: center; font-size: var(--fs-small); }
 
 /* ---------- Forsiden ---------- */
 
-.doors { display: grid; gap: var(--s5); }
+.doors { display: grid; gap: var(--s6); margin-top: var(--s4); }
 @media (min-width: 800px) {
-  .doors { grid-template-columns: 1fr 1fr; gap: var(--s5); }
+  .doors { grid-template-columns: 1fr 1fr; gap: var(--s6) var(--s5); }
 }
 .doors .card + .card { margin-top: 0; }
 .door { display: flex; flex-direction: column; }
@@ -1885,7 +1926,6 @@ body[data-phase="spin"]::after {
 .account__num { font-family: var(--display); font-weight: 600; font-size: 28px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .account__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 .account__more summary { cursor: pointer; margin-bottom: 0; list-style: none; }
-.account__more:not([open]) > summary.card__title { padding-bottom: 0; background: none; }
 .account__more summary::-webkit-details-marker { display: none; }
 .account__more summary::after { content: "›"; margin-left: var(--s2); color: var(--faint); display: inline-block; transition: transform var(--t) var(--ease); }
 .account__more[open] summary { margin-bottom: var(--s4); }
@@ -1896,7 +1936,7 @@ body[data-phase="spin"]::after {
 .solo-door {
   display: grid;
   gap: var(--s3) var(--s5);
-  margin-top: var(--s5);
+  margin-top: var(--s6);
   --tint: var(--accent);
 }
 @media (min-width: 800px) {
@@ -1910,7 +1950,7 @@ body[data-phase="spin"]::after {
 .screen-attach {
   display: grid;
   gap: var(--s3) var(--s5);
-  margin-top: var(--s5);
+  margin-top: var(--s6);
   --tint: var(--line);
 }
 @media (min-width: 800px) {
@@ -2107,7 +2147,7 @@ html[data-motion="off"] .crows { display: none; }
   .avatar--big { width: 44px; height: 44px; }
   .avatar--big.avatar--emoji { font-size: 26px; }
   :root { --fs-h1: 22px; --fs-h2: 16px; }
-  .card { padding: var(--s4); --cut: 14px; }
+  .card { --card-pad: var(--s4); }
   .lobbycode__code { font-size: 42px; }
   .start .btn { width: 100%; }
   .scene__tree { right: -38vw; height: 70vh; width: 60vh; }
@@ -2151,9 +2191,8 @@ html[data-motion="off"] .crows { display: none; }
   gap: 2px;
   height: 100%;
   padding: var(--s2) var(--s3);
-  background: rgba(6, 6, 8, 0.62);
-  border-bottom: 2px solid rgba(236, 226, 210, 0.2);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+  background: rgba(6, 6, 8, 0.4);
+  border-bottom: 2px solid rgba(236, 226, 210, 0.14);
   transition: border-color var(--t) var(--ease), background var(--t) var(--ease);
 }
 .mode__name { font-weight: 600; }
@@ -2162,7 +2201,7 @@ html[data-motion="off"] .crows { display: none; }
 /* Valgt: gul kant forneden og et svagt gult skaer opad - som et felt i fokus. */
 .mode input:checked + .mode__box {
   border-bottom-color: var(--accent);
-  background: linear-gradient(0deg, rgba(244, 212, 58, 0.16), rgba(244, 212, 58, 0.03) 70%), rgba(6, 6, 8, 0.7);
+  background: linear-gradient(0deg, rgba(244, 212, 58, 0.16), rgba(244, 212, 58, 0.03) 70%), rgba(6, 6, 8, 0.5);
 }
 .mode input:checked + .mode__box .mode__name { color: var(--accent); }
 .mode input:focus-visible + .mode__box { box-shadow: inset 0 0 0 1px var(--accent); }
